@@ -33,7 +33,7 @@ Exit code 1 when there are errors. The same script runs as the plugin's hooks:
 | `jwt-verify-algorithms` | error | `jwt.verify` without `algorithms` |
 | `error-message-leak` | error | `error.message` in a response |
 | `cors-open-with-credentials` | error | `origin: true`/`'*'` with `credentials: true` |
-| `db-in-controller` | error | `db()`, `katax.db()` or the db accessor imported in a controller/handler |
+| `db-in-controller` | error | `db()`, `katax.db()`, `getPool()` or the db accessor imported in a controller/handler |
 | `req-res-in-controller` | error | `req.*` / `res.*` in a controller (MCP OAuth controllers excluded) |
 | `query-param-coerce` | error | `k.number()` / `k.boolean()` in a query schema |
 | `single-use-get-then-del` | error | Redis `GET` + `DEL` of a code/token without `GETDEL` |
@@ -43,7 +43,11 @@ Exit code 1 when there are errors. The same script runs as the plugin's hooks:
 | `write-without-owner` | warn | `UPDATE`/`DELETE ... WHERE id = $n` on a table with `user_id` |
 | `limit-checked-in-js` | warn | `count >= max` in code before a separate write, no lock |
 | `ownership-in-validator` | warn | `asyncRefine` that checks the owner |
-| `cron-without-lock` | warn | `katax.cron` without `runExclusive` |
+| `cron-without-lock` | warn | deprecated `katax.cron` without `runExclusive` |
+| `deprecated-katax-api` | warn | `katax.database/db/socket/ws/cron/cache`, `cronService`, name-based `bridge`/`heartbeat` on katax-service-manager >= 0.7 |
+| `redis-maxlen-number` | error | numeric `maxLen` on katax-service-manager <= 0.6.1 |
+| `katax-service-manager-version` | warn | `package.json` on katax-service-manager < 0.7.0 |
+| `pm2-kill-timeout` | warn | `ecosystem.config.cjs` without `kill_timeout` |
 | `user-id-in-schema` | warn | `user_id`/`userId` accepted in a request schema |
 | `inline-types` | warn | `interface`/`type` declared in controllers/handlers |
 | `inline-query-generic` | warn | `query<{...}>` / `query<Array<{...}>>` |
@@ -93,11 +97,13 @@ one) and the fix.
       to the client's type, streaming for large files, concurrency cap, generated names, `nosniff` +
       `Content-Disposition` (`security.md` §6); external copies cleaned up on failure (D9).
 - [ ] Tokens: every issuer signs `aud` + `typ`; verifiers check both with `algorithms` (S10).
-- [ ] Redis: request paths never share the bridge's connection (B4); every client has an `'error'` listener (B11).
+- [ ] Clients created in `src/infra/*` and registered with `katax.register()`, HTTP server last; no deprecated
+      `katax.database/db/socket/cron/cache` left; PM2 `kill_timeout` above `shutdownTimeoutMs`.
+- [ ] Redis: blocking reads on their own connection (B4); every client has an `'error'` listener (B11).
 - [ ] Sockets authenticated; refuse all when the token is not configured.
 - [ ] MCP (if present): stateless transport, tools from validators + controllers, identity from the token, no tool
       weaker than its REST endpoint (S13) (`katax-mcp-server`).
-- [ ] Dependencies: `katax-core ^1.6.7`, `katax-service-manager ^0.6.1`, `bcryptjs ^3`; `katax-*` in pnpm's
+- [ ] Dependencies: `katax-core ^1.6.7`, `katax-service-manager ^0.7.0`, `bcryptjs ^3`; `katax-*` in pnpm's
       `minimumReleaseAgeExclude` (B12).
 - [ ] Tooling: ESLint config present, one test runner per repository, Vitest by default (T4); dead checks removed or wired (T5).
 

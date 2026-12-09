@@ -1,7 +1,7 @@
 # API architecture: layers and a complete resource
 
 The structure every katax API follows. The example below is what `katax add endpoint habits --fields
-"name:string, reward:text?, start_date:date?, active:boolean?"` generates (katax-cli 1.7.1), with the fixes the
+"name:string, reward:text?, start_date:date?, active:boolean?"` generates (katax-cli 1.8.0), with the fixes the
 standard adds on top (owner inside the write, `SqlExecutor` parameter, `CountRow`/`IdRow`). It compiles under
 `strict` and was exercised over HTTP: another user's habit answers 404 on GET/PATCH/DELETE, `{"reward": null}`
 clears the reward and leaves the name, `?page=1&limit=5` is coerced.
@@ -38,7 +38,8 @@ Centralised repositories in `src/repositories/` are acceptable only for tables t
 
 ```
 src/
-├── index.ts                     # import 'dotenv/config' first; katax.init; databases; listen
+├── infra/                       # http, postgres, redis, socket, cron clients registered with katax
+├── index.ts                     # import 'dotenv/config' first; katax.init; connect infra; listen() last
 ├── app.ts                       # async-errors, trust proxy, helmet, CORS, limiters, docs, routes, 404, errorMiddleware
 ├── api/
 │   ├── routes.ts                # public routes -> router.use(requireAuth) -> private routers

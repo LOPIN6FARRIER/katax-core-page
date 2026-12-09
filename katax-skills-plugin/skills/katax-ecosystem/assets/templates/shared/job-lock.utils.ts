@@ -1,21 +1,26 @@
 import { katax } from 'katax-service-manager';
-import type { PoolClient } from 'pg';
-import { db } from './db.js';
+import { getPool } from '../infra/postgres.js';
 
 /**
- * Runs a cron/background job only if no other process is running it.
+ * Runs a cron/background job only if no other process is running it, with a
+ * PostgreSQL advisory lock.
+ *
+ * Projects with Redis don't need this: `schedule()` from src/infra/cron.ts
+ * (katax-cli 1.8) already takes a Redis lock per run. Use it for jobs in an
+ * API without Redis, for a worker outside cron, or for code still on the
+ * deprecated katax.cron().
  *
  * With more than one PM2 instance (or an old process still draining during a
- * reload) every instance fires the same katax.cron schedule. A session-level
+ * reload) every instance fires the same schedule. A session-level
  * advisory lock on a dedicated client makes the others skip that run instead
  * of doing the work twice. The lock is released when the job ends or the
  * connection drops.
  *
- *   await katax.cron({ name: 'trash-purge', schedule: '0 * * * *',
+ *   schedule({ name: 'trash-purge', schedule: '0 * * * *', lock: false,
  *     task: () => runExclusive('trash-purge', () => trashService.purgeExpired()) });
  */
 export async function runExclusive<T>(jobName: string, job: () => Promise<T>): Promise<T | null> {
-  const client = (await db().getClient()) as PoolClient;
+  const client = await getPool().connect();
   try {
     const { rows } = await client.query<{ locked: boolean }>(
       'SELECT pg_try_advisory_lock(hashtext($1)) AS locked',

@@ -16,21 +16,36 @@ and cookies in `auth-and-sessions.md`, background jobs in `workers-and-cron.md`.
 ## 1. Bootstrap order and configuration
 
 ```ts
-// src/index.ts
+// src/index.ts (katax-cli 1.8 shape)
 import 'dotenv/config';                     // FIRST line: every module and katax.env() see .env
+import { createServer } from 'http';
 import { katax } from 'katax-service-manager';
 import app from './app.js';
 import { validateEnvironment } from './config/env.validator.js';
+import { listen } from './infra/http.js';
+import { connectPostgres } from './infra/postgres.js';
+import { connectRedis } from './infra/redis.js';
+import { registerJobs } from './jobs/index.js';
 
 async function bootstrap(): Promise<void> {
-  validateEnvironment();                    // exit early with a clear list of missing variables
-  await katax.init({ logger: { level: katax.env('LOG_LEVEL', 'info') as 'info', prettyPrint: katax.isDev } });
-  await katax.database({ name: 'main', type: 'postgresql', connection: { /* katax.envRequired(...) */ } });
-  await katax.database({ name: 'ratelimit', type: 'redis', required: false, connection: { /* db 6 */ } });
-  // ... cache / socket / cron / dashboard (non-fatal)
-  const PORT = katax.env('PORT', 3000);
-  app.listen(PORT, () => katax.logger.info({ message: `Server running on :${PORT}` }));
-  katax.onShutdown(async () => { /* close your own intervals, workers, registry */ });
+  try {
+    validateEnvironment();                  // exit early with a clear list of missing variables
+    await katax.init({
+      logger: { level: katax.env('LOG_LEVEL', 'info') as 'info', prettyPrint: katax.isDev },
+      shutdownTimeoutMs: 10_000,            // below PM2's kill_timeout (12000)
+    });
+    await connectPostgres();                // each infra module registers itself with katax
+    await connectRedis();
+    registerJobs();
+    // ... dashboard (non-fatal), §6
+    const PORT = katax.env('PORT', 3000);
+    await listen(createServer(app), PORT);  // last: on shutdown it stops taking requests first
+    katax.logger.info({ message: `Server running on :${PORT}` });
+  } catch (error) {
+    console.error('Failed to start application:', error);
+    await katax.shutdown().catch(() => undefined);
+    process.exit(1);
+  }
 }
 void bootstrap();
 ```
@@ -39,12 +54,14 @@ Why `import 'dotenv/config'` and not `katax.init({ loadEnv: true })`: `loadEnv` 
 is too late for `katax.env('LOG_LEVEL')` in the same options object (it is evaluated before `init` runs) and for any
 module that reads `process.env` at import time. A real API ignored `LOG_LEVEL` from `.env` for months because of
 this. `dotenv.config()` called inside `index.ts` has the same problem in ESM: imports are evaluated before the
-first statement runs. katax-cli 1.7 generates the `import 'dotenv/config'` line.
+first statement runs. katax-cli generates the `import 'dotenv/config'` line.
 
 - Validate required variables at boot with `console` (the logger does not exist yet) and `process.exit(1)`.
-- Name every connection with a constant (`'main'`, `RATE_LIMIT_REDIS_NAME`), never a string typed twice.
-- Optional services (`required: false`) let the API boot without Redis; code that uses them must cope with
-  `katax.db(name)` throwing.
+- The app owns its clients (`src/infra/*`, katax-cli 1.8) and registers them with `katax.register()`: katax closes
+  them on SIGTERM in reverse order and reports them in `/api/health`. Register the HTTP server last. The
+  connection-owning `katax.database()` / `db()` / `socket()` / `cron()` are deprecated (katax-service-manager 0.7,
+  removed in 1.0).
+- Code that can run without Redis (rate limiter) resolves `getRedis()` lazily and treats a throw as "no Redis".
 - OpenAPI 3.1 is built at runtime by `mountApiDocs()` from each route's `docs()` metadata; never a static
   `openapi.json`.
 
@@ -81,23 +98,24 @@ Tiers and keys:
 - Each limiter has its own store name (`new RedisFallbackStore('auth')` -> keys `rl:auth:*`).
 - `standardHeaders: true`, `legacyHeaders: false`, body `{ success: false, message, error: 'RATE_LIMIT_EXCEEDED' }`.
 - If you prefer the `rate-limit-redis` package instead of the template store: its `RedisStore` calls Redis in the
-  constructor, so build the limiter lazily on the first request or it throws `KataxNotInitializedError` at import
+  constructor, so build the limiter lazily on the first request or it runs before `connectRedis()` at import
   time; and without Redis every request fails.
 
-## 3. Redis connections, one per use
+## 3. Redis connections
 
-| Connection | Use | Why separate |
-| --- | --- | --- |
-| `redis` / `cache` | log transports (`XADD`), dashboard bridge, registry, heartbeat | the bridge runs blocking `XREADGROUP` reads |
-| `ratelimit` | rate-limit counters | every request waits on it; it must never queue behind a blocking read |
-| `appcache` | application cache | a heavy cache load must not slow the limiters |
+One client from `src/infra/redis.ts` (`getRedis()`) serves log transports (`XADD`), rate-limit counters, cache,
+registry and heartbeat: none of them block. What blocks gets its own connection:
 
-Use separate logical DBs (`db: 6`, `db: 7`) on the same server. Never use Redis as the session store: sessions
-are rows in Postgres (`auth-and-sessions.md`).
+- The Redis stream bridge (`XREADGROUP BLOCK`): `katax.bridge({ redis: getRedis(), ... })` duplicates the client
+  itself in `start()` and closes the copy in `stop()` (katax-service-manager 0.7). On the deprecated name-based
+  `katax.bridge('redis', ...)` of 0.6 it shared the connection, and every request waited behind the blocking
+  read: that's why older APIs had separate `ratelimit` / `appcache` connections.
+- Any other blocking read you write (`BLPOP`, your own `XREAD BLOCK`): `getRedis().duplicate()` + `connect()`, and
+  register it with `katax.register()` so it closes on shutdown.
 
-Every bridge (`katax.bridge(...)`) gets its own connection, never one a request path uses; and every connection
-gets an `'error'` listener at bootstrap (katax-service-manager 0.6.1 doesn't attach one, and an unhandled
-`'error'` ends the process; see that skill's gotchas).
+Every client needs an `'error'` listener (the generated `infra/redis.ts` has one): without it a Redis restart
+re-throws the event and ends the process. Never use Redis as the session store: sessions are rows in Postgres
+(`auth-and-sessions.md`).
 
 ## 4. CORS
 
@@ -132,7 +150,7 @@ const mcpCors = cors({ origin: true, credentials: false, exposedHeaders: ['Mcp-S
 app.use((req, res, next) => (isMcpPath(req.path) ? mcpCors : appCors)(req, res, next));
 ```
 
-Socket.IO gets its own separate CORS config passed directly to `katax.socket({ cors: {...} })` — it is **not** shared with the Express `cors` middleware config; keep both in sync manually if they need to match.
+Socket.IO takes CORS in its constructor, not from the Express middleware: the generated `src/infra/socket.ts` passes the same `corsOptions` from `config/cors.config.ts` (`new Server({ cors: corsOptions })`), so both stay in sync.
 
 ## 5. Helmet and request limits
 
@@ -161,26 +179,31 @@ own per-route limits (`security.md`).
 Copy `assets/templates/registry/dashboard-registry.ts`: an **HTTP** registry against the Katax dashboard plus two Redis log streams and their WebSocket bridges. All of it inside a try/catch that only warns — a dashboard being down must never crash boot.
 
 ```ts
-const redisDb = katax.db('redis') as unknown as IRedisDatabase;
+// after listen() and createSocketServer(server)
+const redis = getRedis();
+const io = getIo();
 // maxLen caps the stream (XADD ... MAXLEN ~ <maxLen>) so it doesn't grow forever — without it a
-// busy app can push a stream into the millions of entries. Must be a STRING: katax-service-manager
-// 0.6.1 forwards it as-is into a raw redis() call, which rejects numbers (katax-service-manager
-// skill, Common Gotchas; known-issues.md B13). This bit every API that skipped it.
-katax.logger.addTransport(new RedisTransport(redisDb, { streamKey: 'katax:logs', maxLen: '20000' as unknown as number }));        // every log
-const dashboardTransport = new RedisTransport(redisDb, { streamKey: 'katax:dashboard', maxLen: '20000' as unknown as number });   // what the dashboard shows
+// busy app can push a stream into the millions of entries (known-issues.md B13).
+katax.logger.addTransport(new RedisTransport(redis, { streamKey: 'katax:logs', maxLen: 20000 }));          // every log
+const dashboardTransport = new RedisTransport(redis, { streamKey: 'katax:dashboard', maxLen: 20000 });     // what the dashboard shows
 dashboardTransport.filter = (log) => log.level === 'error' || log.level === 'info';
 katax.logger.addTransport(dashboardTransport);
 
 const dashboard = await initDashboardRegistry({ appName: katax.appName, version: katax.version, port: PORT, intervalMs: 10000 });
-await katax.bridge('redis', 'main', { appName: katax.appName, streamKey: 'katax:logs' }).start();
-await katax.bridge('redis', 'main', { appName: katax.appName, streamKey: 'katax:dashboard' }).start();
-katax.onShutdown(async () => { await dashboard.stop(); });
+katax.register('dashboard', { close: () => dashboard.stop() });
+// managed bridges: stopped by katax.shutdown(); each opens its own duplicate Redis connection
+await katax.bridge({ redis, socket: io, appName: katax.appName, streamKey: 'katax:logs' }).start();
+await katax.bridge({ redis, socket: io, appName: katax.appName, streamKey: 'katax:dashboard' }).start();
 ```
 
-`initDashboardRegistry` needs `DASHBOARD_API_BASE_URL` + `DASHBOARD_API_KEY` (skips with a warning otherwise), registers once and stores `katax.dashboardProjectId` in `package.json`, then heartbeats. The older Redis-only helpers (`registerProjectInRedis`, `katax.heartbeat()`) still exist in katax-service-manager; use them only for services that don't talk to the HTTP dashboard. Full bootstrap: skill `katax-service-manager` → "Bootstrap Template".
+On katax-service-manager <= 0.6.1 `maxLen` had to be a string (`'20000' as unknown as number`); 0.6.2+ coerces it.
+
+`initDashboardRegistry` needs `DASHBOARD_API_BASE_URL` + `DASHBOARD_API_KEY` (skips with a warning otherwise), registers once and stores `katax.dashboardProjectId` in `package.json`, then heartbeats. The older Redis-only helpers (`registerProjectInRedis`, `katax.heartbeat({ ..., redis, socket })`) still exist in katax-service-manager; use them only for services that don't talk to the HTTP dashboard. Full bootstrap: skill `katax-service-manager` → "Quick Start".
 
 ## 7. PM2
 
 `ecosystem.config.cjs` in fork mode with 1 instance unless you planned for more: Socket.IO needs sticky sessions,
-in-memory caches diverge, and cron jobs fire once per instance (wrap them in `runExclusive`, see
-`workers-and-cron.md`). Secrets go in `.env` on the server (permissions 600), not in `ecosystem.config.cjs`.
+in-memory caches diverge, and cron jobs fire once per instance (`schedule()` takes a Redis lock; without Redis use
+`runExclusive`, see `workers-and-cron.md`). Set `kill_timeout: 12000` (PM2's default 1.6 s SIGKILLs katax in the
+middle of the graceful shutdown) with `shutdownTimeoutMs: 10_000` in `katax.init()`. Secrets go in `.env` on the
+server (permissions 600), not in `ecosystem.config.cjs`.

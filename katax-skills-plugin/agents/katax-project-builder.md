@@ -20,7 +20,7 @@ from memory):
   skill loads) holds `assets/templates/` and `scripts/katax-audit.mjs`; call it `<eco>` below.
 - `katax-cli`: before running the generator.
 - `katax-core`: when writing validators.
-- `katax-service-manager`: when touching `index.ts`, databases, sockets or cron.
+- `katax-service-manager`: when touching `index.ts`, `src/infra/*`, shutdown, logging, or migrating off `katax.database()`.
 - `katax-mcp-server`: only if the API has or needs MCP tools.
 - `test-strategy`: before writing or reviewing tests (which tests, at which level, in this project's framework).
 
@@ -31,18 +31,21 @@ Copy templates from `<eco>/assets/templates/` instead of retyping them; they com
 1. Work from the spec you were given (from the `scope-interview` skill). Without one, if the request leaves
    decisions open that change what gets built (features, data, permissions, architecture), don't guess: stop and
    return the list of open decisions so the main conversation can run `scope-interview`. Infrastructure details
-   not in the spec: name, database (PostgreSQL / none), Redis, JWT auth, WebSocket, MCP, package manager.
+   not in the spec: name, database (PostgreSQL / none), Redis, JWT auth, WebSocket, cron, MCP, package manager.
 2. `katax init <name>` (interactive; answer the prompts) and `cd` into it.
 3. Apply the template layer: `shared/db.ts`, `shared/db-errors.ts`, `shared/jwt.utils.ts`,
    `shared/secret-compare.utils.ts`, `shared/rate-limit.store.ts` + `middleware/rate-limit.middleware.ts` (replace the
-   inline limiter in `app.ts` with `apiLimiter`), `shared/job-lock.utils.ts`, `types/db.types.ts` (append
+   inline limiter in `app.ts` with `apiLimiter`; needs `src/infra/redis.ts`), `shared/job-lock.utils.ts` (only for
+   cron without Redis), `types/db.types.ts` (append
    `CountRow`/`IdRow` and the migration rows), with PostgreSQL and only after the user said yes (`migrations.md` §0: always ask, the folder is public in a
    public repository): `shared/migrations.ts` +
    `repositories/migrations.repository.ts` and `migrations/001_init.sql`, and with JWT: `config/cookie.config.ts`,
    `middleware/no-store.middleware.ts`.
 4. `index.ts`: keep `import 'dotenv/config'` first, add env validation, call `runMigrations()` from the `afterInit` hook
-   with a migration user, or right after the main database connects (`migrations.md` §3), register the `ratelimit` Redis connection
-   (`required: false`) and, if used, the cache/bridge connections separately (`production-hardening.md` §1-3).
+   with a migration user, or right after `connectPostgres()` (`migrations.md` §3). Connections come from `src/infra/*`
+   (`katax init` writes them; `katax add infra <module>` for one more), each registered with `katax.register()`;
+   keep `listen()` after the pools and Socket.IO after `listen()`. Never the deprecated `katax.database()` /
+   `socket()` / `cron()` / `cache()` (`production-hardening.md` §1-3, skill `katax-service-manager`).
 5. With JWT: build the auth routes and sessions from `auth-and-sessions.md` (sessions table migration, atomic
    rotation, max sessions under `lockKey`, cookie on `/api/auth`, `authLimiter` / `refreshLimiter`).
 6. Resources: Mode 2 for each.
@@ -84,7 +87,10 @@ Copy templates from `<eco>/assets/templates/` instead of retyping them; they com
 4. Shared files from an older project: compare with what `katax init` generates now (scaffold a throwaway
    project in a temp directory and diff) and with the templates; port the missing exports instead of overwriting
    files that have local changes.
-5. An acceptable deviation stays, marked where it happens with `// katax-audit-ignore <rule>: <reason>`; never use
+5. Deprecated katax API (`deprecated-katax-api` warnings, or katax-service-manager < 0.7): migrate with the steps in
+   skill `katax-service-manager` → "Migrating an API" (`katax add infra`, rewire `index.ts`, `kill_timeout`). Ask
+   first if the user only asked for a review.
+6. An acceptable deviation stays, marked where it happens with `// katax-audit-ignore <rule>: <reason>`; never use
    an ignore to get past a real violation.
 
 ## Rules that never bend

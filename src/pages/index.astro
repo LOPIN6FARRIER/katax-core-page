@@ -61,23 +61,19 @@ import Analytics from "@vercel/analytics/astro";
         <hr class="sidebar-divider" />
         <span class="sidebar-group-label">katax-service-manager</span>
         <a href="#sm">Overview</a>
-        <a href="#sm-init">Init / Env / Lifecycle</a>
-        <a href="#sm-db">Database</a>
-        <a href="#sm-cache">Cache</a>
+        <a href="#sm-init">Init / Env</a>
+        <a href="#sm-register">register() / Shutdown / Health</a>
+        <a href="#sm-infra">Infra Modules</a>
         <a href="#sm-logger">Logger / Transports</a>
-        <a href="#sm-ws">WebSocket</a>
-        <a href="#sm-cron">Cron</a>
-        <a href="#sm-registry">Registry / Health</a>
-        <a href="#sm-bridge">Stream Bridge / Heartbeat</a>
+        <a href="#sm-bridge">Bridge / Heartbeat / Registry</a>
         <a href="#sm-bootstrap">Bootstrap Template</a>
+        <a href="#sm-migration">Migrating from 0.6</a>
         <hr class="sidebar-divider" />
         <span class="sidebar-group-label">katax-cli</span>
         <a href="#cli">Overview</a>
         <a href="#cli-commands">Commands</a>
-        <a href="#cli-generators">Generators / Templates</a>
         <hr class="sidebar-divider" />
-        <a href="#skill">AI Skill</a>
-        <a href="#plugin">Claude Code Plugin</a>
+        <a href="#plugin">Claude Plugin</a>
         <a href="#release">Current Status</a>
       </aside>
 
@@ -87,9 +83,9 @@ import Analytics from "@vercel/analytics/astro";
           <h2>Katax Ecosystem</h2>
           <p>Three TypeScript packages to build, validate, and deploy Node.js APIs on VPS infrastructure with PM2.</p>
           <div class="hero-tags">
-            <span class="hero-tag"><span class="chip-dot"></span> katax-core 1.6.5</span>
-            <span class="hero-tag"><span class="chip-dot"></span> katax-service-manager 0.6.1</span>
-            <span class="hero-tag"><span class="chip-dot"></span> katax-cli 1.6.2</span>
+            <span class="hero-tag"><span class="chip-dot"></span> katax-core 1.6.7</span>
+            <span class="hero-tag"><span class="chip-dot"></span> katax-service-manager 0.7.0</span>
+            <span class="hero-tag"><span class="chip-dot"></span> katax-cli 1.8.0</span>
           </div>
         </section>
 
@@ -100,9 +96,9 @@ import Analytics from "@vercel/analytics/astro";
 npm install katax-service-manager
 npm install -g katax-cli
 
-# optional peer deps for katax-service-manager (install only what you use;
-# each one is loaded lazily the first time you use that feature)
-npm install pg mysql2 mongodb redis socket.io dotenv node-cron pino-pretty`}</code></pre>
+# the clients your app creates (katax-cli adds what you choose)
+npm install pg redis socket.io node-cron dotenv
+npm install -D pino-pretty   # pretty logs in development`}</code></pre>
         </section>
 
         <!-- ═══ KATAX-CORE ═══ -->
@@ -611,42 +607,38 @@ schema.toJsonSchema();
 
         <section id="sm" class="doc-section">
           <div class="section-accent"></div>
-          <h2><span class="section-icon">&#9679;</span> katax-service-manager</h2>
-          <p>Singleton container that manages config, logger, databases, WebSocket, cron, cache, registry, health, and graceful shutdown.</p>
+          <h2><span class="section-icon">&#9679;</span> katax-service-manager <code>0.7.0</code></h2>
+          <p>Owns the <strong>lifecycle</strong> of a Node.js API: config/env, logger, <code>init()</code>, graceful shutdown and health checks. Since 0.7.0 it does not need to own the connections: the app creates its pg Pool, node-redis client, socket.io <code>Server</code>, cron jobs and HTTP server (<code>katax-cli</code> 1.8 generates them in <code>src/infra/</code>) and registers each one with <code>katax.register()</code>.</p>
 
           <div class="reference-grid">
             <article class="reference-card">
               <h4>Core</h4>
               <ul>
-                <li><code>Katax</code> class &mdash; <code>katax</code> singleton</li>
-                <li><code>new Katax()</code> isolated instances</li>
-                <li><code>Katax.getInstance()</code> / <code>await Katax.reset()</code></li>
+                <li><code>katax</code> singleton &middot; <code>new Katax()</code> &middot; <code>await Katax.reset()</code></li>
+                <li><code>katax.init()</code> &middot; <code>katax.register()</code> &middot; <code>katax.shutdown()</code></li>
+                <li><code>katax.healthCheck()</code> &middot; <code>katax.env()</code> &middot; <code>katax.logger</code></li>
               </ul>
-              <h4>Services</h4>
+              <h4>Dashboard helpers (take native clients)</h4>
               <ul>
-                <li><code>ConfigService</code> &middot; <code>LoggerService</code></li>
-                <li><code>DatabaseService</code> &middot; <code>CacheService</code></li>
-                <li><code>RegistryService</code> &middot; <code>RedisStreamBridgeService</code></li>
+                <li><code>katax.bridge(&#123; redis, socket, appName &#125;)</code></li>
+                <li><code>katax.heartbeat(&#123; app, port, redis, socket &#125;)</code></li>
+                <li><code>registerProjectInRedis</code> &middot; <code>startHeartbeat</code> &middot; <code>CacheService</code></li>
               </ul>
-              <p>WebSocket and cron are used through <code>katax.socket()</code> / <code>katax.cron()</code>; their classes aren't exported so <code>socket.io</code> and <code>node-cron</code> stay optional.</p>
             </article>
             <article class="reference-card">
-              <h4>Errors</h4>
-              <ul>
-                <li><code>KataxServiceError</code> (base)</li>
-                <li><code>KataxConfigError</code> &middot; <code>KataxDatabaseError</code></li>
-                <li><code>KataxRedisError</code> &middot; <code>KataxWebSocketError</code></li>
-                <li><code>KataxRegistryError</code> &middot; <code>KataxNotInitializedError</code></li>
-              </ul>
               <h4>Transports</h4>
               <ul>
-                <li><code>RedisTransport</code> &middot; <code>CallbackTransport</code></li>
-                <li><code>TelegramTransport</code></li>
+                <li><code>RedisTransport</code> &middot; <code>TelegramTransport</code> &middot; <code>CallbackTransport</code></li>
               </ul>
-              <h4>Helpers</h4>
+              <h4>Errors</h4>
               <ul>
-                <li><code>registerVersionToRedis</code></li>
-                <li><code>startHeartbeat</code> &middot; <code>registerProjectInRedis</code></li>
+                <li><code>KataxServiceError</code> (base) &middot; <code>KataxConfigError</code></li>
+                <li><code>KataxNotInitializedError</code> &middot; <code>KataxDatabaseError</code></li>
+                <li><code>KataxRedisError</code> &middot; <code>KataxWebSocketError</code> &middot; <code>KataxRegistryError</code></li>
+              </ul>
+              <h4>Deprecated (removed in 1.0, not before 2027-03-08)</h4>
+              <ul>
+                <li><code>katax.database()</code> &middot; <code>db()</code> &middot; <code>socket()</code> &middot; <code>ws()</code> &middot; <code>cron()</code> &middot; <code>cache()</code></li>
               </ul>
             </article>
           </div>
@@ -655,363 +647,166 @@ schema.toJsonSchema();
         <!-- ── Init / Env / Lifecycle ── -->
         <section id="sm-init" class="doc-section">
           <div class="section-accent"></div>
-          <h2><span class="section-icon">&#9679;</span> Initialization, Environment &amp; Lifecycle</h2>
+          <h2><span class="section-icon">&#9679;</span> Init &amp; Environment</h2>
 
           <h3>Init</h3>
-          <pre><code>{`import { katax } from 'katax-service-manager';
+          <pre><code>{`import 'dotenv/config';   // first import: every module and katax.env() see .env
+import { katax } from 'katax-service-manager';
 
 await katax.init({
-  loadEnv: true,
-  appName: 'my-api',
-  logger: { level: 'info', prettyPrint: true, enableBroadcast: false },
-  hooks: {
-    beforeInit: () => {},
-    afterInit: () => {},
-    beforeShutdown: () => {},
-    afterShutdown: () => {},
-    onError: (context, error) => {},
-  },
+  appName: 'my-api',               // else KATAX_APP_NAME -> package.json name
+  logger: { level: katax.env('LOG_LEVEL', 'info') as 'info', prettyPrint: katax.isDev },
+  shutdownTimeoutMs: 10_000,       // SIGTERM/SIGINT shutdown that takes longer -> exit(1)
+  hooks: { beforeInit, afterInit, beforeShutdown, afterShutdown, onError },
   registry: { url: 'https://dashboard.example.com/api/services' },
 });`}</code></pre>
+          <p>Prefer <code>import 'dotenv/config'</code> over <code>loadEnv: true</code>: the options object is built before <code>init()</code> runs, so <code>katax.env('LOG_LEVEL')</code> in it would read the variable before <code>.env</code> is loaded.</p>
 
           <h3>Environment Helpers</h3>
           <pre><code>{`katax.env('PORT', '3000');        // string with default
 katax.env('PORT', 3000);          // number (auto-cast)
 katax.env('DEBUG', false);        // boolean (auto-cast)
-katax.envRequired('JWT_SECRET');  // throws if missing
+katax.envRequired('JWT_SECRET');  // throws KataxConfigError if missing
 
 katax.isDev    katax.isProd    katax.isTest
-katax.nodeEnv  katax.appName   katax.version
-katax.isInitialized`}</code></pre>
+katax.nodeEnv  katax.appName   katax.version`}</code></pre>
 
-          <h3>Configuration Service</h3>
-          <pre><code>{`const port = katax.config.get('PORT', 3000);
-const exists = katax.config.has('API_KEY');
-katax.config.set('custom', value);
-katax.config.getAll();  // available on ConfigService, not on the public IConfigService type`}</code></pre>
-
-          <h3>Overrides (testing)</h3>
+          <h3>Testing</h3>
           <pre><code>{`import { Katax } from 'katax-service-manager';
-beforeEach(async () => { await Katax.reset(); });
+beforeEach(async () => { await Katax.reset(); });  // awaits shutdown, removes process listeners
 
-katax.overrideService('db:main', mockDb);
 katax.overrideService('logger', mockLogger);
-katax.clearOverride('db:main');   // Remove specific
-katax.clearOverride();            // Remove all`}</code></pre>
-
-          <h3>Shutdown &amp; Hooks</h3>
-          <pre><code>{`katax.onShutdown(async () => {
-  await cleanupCustomResource();
-});
-
-await katax.shutdown();
-// Closes all services in order: hooks, DB, WS, cron, registry, bridges
-// SIGTERM and SIGINT are handled automatically`}</code></pre>
+katax.register('postgres', { close: vi.fn() });     // or vi.mock('../infra/postgres.js')`}</code></pre>
         </section>
 
-        <!-- ── Database ── -->
-        <section id="sm-db" class="doc-section">
+        <!-- ── register / shutdown ── -->
+        <section id="sm-register" class="doc-section">
           <div class="section-accent"></div>
-          <h2><span class="section-icon">&#9679;</span> Database Service</h2>
-          <p>Supports PostgreSQL, MySQL, MongoDB, and Redis with typed connections and configurable pool.</p>
-
-          <h3>Setup</h3>
-          <pre><code>{`// PostgreSQL / MySQL
-const db = await katax.database({
-  name: 'main', type: 'postgresql',
-  connection: { host: 'localhost', port: 5432, database: 'myapp', user: 'admin', password: 'secret' },
-  pool: { max: 10, min: 2 },
+          <h2><span class="section-icon">&#9679;</span> <code>katax.register()</code> &amp; Shutdown</h2>
+          <p>Register anything the app owns. On shutdown resources close <strong>one at a time, last registered first</strong>, each bounded by its <code>timeoutMs</code>; their <code>health()</code> shows up in <code>katax.healthCheck()</code>.</p>
+          <pre><code>{`katax.register('postgres', {
+  close: () => pool.end(),
+  health: async () => { await pool.query('SELECT 1'); },  // throw / false = unhealthy
+  timeoutMs: 5000,                                         // default
 });
 
-// MongoDB
-const mongo = await katax.database({
-  name: 'analytics', type: 'mongodb',
-  connection: { host: 'localhost', port: 27017, database: 'analytics' },
-});
+katax.unregister('postgres');   // remove without closing
+katax.resources;                // ['postgres', ...]`}</code></pre>
 
-// Redis
-const redis = await katax.database({
-  name: 'cache', type: 'redis',
-  connection: { host: '127.0.0.1', port: 6379 },
-});`}</code></pre>
+          <h3>Shutdown order</h3>
+          <ol>
+            <li><code>hooks.beforeShutdown</code>, then <code>katax.onShutdown()</code> hooks</li>
+            <li>heartbeats and Redis stream bridges</li>
+            <li>registered resources, last registered first</li>
+            <li>deprecated katax-managed cron, sockets, databases</li>
+            <li>registry unregister, log transports, <code>hooks.afterShutdown</code></li>
+          </ol>
+          <p>Register the pools first and the HTTP server last, so requests stop before the pools they use close. SIGTERM/SIGINT are handled by <code>init()</code>; concurrent signals share one shutdown. With PM2 set <code>kill_timeout</code> above <code>shutdownTimeoutMs</code> (PM2's default is 1.6 s, then SIGKILL).</p>
 
-          <h3>Typed Access</h3>
-          <p><code>katax.database()</code> is typed by <code>type</code>: <code>ISqlDatabase</code> (postgresql/mysql), <code>IMongoDatabase</code> or <code>IRedisDatabase</code> (<code>| null</code> with <code>required: false</code>). <code>katax.db(name)</code> returns the generic <code>IDatabaseService</code>, so narrow it:</p>
-          <pre><code>{`import { katax, DatabaseService, type ISqlDatabase, type IRedisDatabase } from 'katax-service-manager';
-
-// Compile-time cast
-const sql = katax.db('main') as ISqlDatabase;
-const users = await sql.query<User[]>('SELECT * FROM users WHERE id = $1', [userId]);
-
-// Or the DatabaseService helpers (also check the type at runtime)
-const db = katax.db('main') as DatabaseService;
-db.asSql()    // ISqlDatabase — query<T>(sql, params?), getClient(), close()
-db.asMongo()  // IMongoDatabase — getClient(), close()
-db.asRedis()  // IRedisDatabase — redis(...args), close()
-
-const redis = katax.db('cache') as IRedisDatabase;
-await redis.redis('SET', 'key', 'value', 'EX', '60');   // RESP2 replies`}</code></pre>
+          <h3>Health check</h3>
+          <pre><code>{`const health = await katax.healthCheck();
+// { status: 'healthy' | 'degraded' | 'unhealthy',
+//   services: { resources: { postgres: true, redis: true }, databases, sockets, cron },
+//   timestamp }
+// a health() that fails or hangs past its timeout -> 'degraded'; all failing -> 'unhealthy'`}</code></pre>
         </section>
 
-        <!-- ── Cache ── -->
-        <section id="sm-cache" class="doc-section">
+        <!-- ── infra modules ── -->
+        <section id="sm-infra" class="doc-section">
           <div class="section-accent"></div>
-          <h2><span class="section-icon">&#9679;</span> Cache Service</h2>
-          <p>High-level Redis wrapper with automatic JSON serialization.</p>
-          <pre><code>{`const cache = katax.cache('cache'); // Redis connection name`}</code></pre>
+          <h2><span class="section-icon">&#9679;</span> Infra Modules (<code>src/infra/*</code>)</h2>
+          <p>Generated by <code>katax init</code> or <code>katax add infra &lt;module&gt;</code>. Each one is the app's own code: it creates the native client with its <code>'error'</code> listener and registers itself.</p>
           <div class="table-wrapper">
             <table>
-              <thead><tr><th style="width:30%">Method</th><th>Description</th></tr></thead>
+              <thead><tr><th style="width:20%">Module</th><th style="width:35%">Exports</th><th>Registers</th></tr></thead>
               <tbody>
-                <tr><td><code>get&lt;T&gt;(key)</code></td><td>Get value (auto-deserializes JSON)</td></tr>
-                <tr><td><code>set(key, value, ttl?)</code></td><td>Store with optional TTL (seconds)</td></tr>
-                <tr><td><code>del(key)</code></td><td>Delete single key</td></tr>
-                <tr><td><code>delMany(keys[])</code></td><td>Delete multiple keys</td></tr>
-                <tr><td><code>exists(key)</code></td><td>Check if key exists</td></tr>
-                <tr><td><code>ttl(key)</code></td><td>Remaining TTL</td></tr>
-                <tr><td><code>expire(key, seconds)</code></td><td>Set expiration on existing key</td></tr>
-                <tr><td><code>incr(key)</code></td><td>Increment by 1</td></tr>
-                <tr><td><code>incrBy(key, n)</code></td><td>Increment by n</td></tr>
-                <tr><td><code>decr(key)</code></td><td>Decrement by 1</td></tr>
-                <tr><td><code>mget&lt;T&gt;(keys[])</code></td><td>Get multiple values</td></tr>
-                <tr><td><code>mset(entries[])</code></td><td>Store multiple [key, value] pairs</td></tr>
-                <tr><td><code>clear(pattern?)</code></td><td>Delete by pattern</td></tr>
-                <tr><td><code>stats()</code></td><td>Redis INFO statistics</td></tr>
+                <tr><td><code>http</code></td><td><code>listen(server, port)</code>, <code>closeHttpServer()</code></td><td>stops accepting, drops idle keep-alive sockets, waits up to 5 s for in-flight requests</td></tr>
+                <tr><td><code>postgres</code></td><td><code>connectPostgres()</code>, <code>getPool()</code></td><td><code>pool.end()</code>, health <code>SELECT 1</code></td></tr>
+                <tr><td><code>redis</code></td><td><code>connectRedis()</code>, <code>getRedis()</code></td><td><code>quit()</code>, health <code>PING</code>; capped reconnect</td></tr>
+                <tr><td><code>socket</code></td><td><code>createSocketServer(server | port)</code>, <code>getIo()</code></td><td><code>io.close()</code>; CORS from <code>cors.config.ts</code></td></tr>
+                <tr><td><code>cron</code></td><td><code>schedule(&#123; name, schedule, task, timezone?, runOnStart?, lock? &#125;)</code></td><td>stops schedules and waits for running jobs; no overlapping runs; with Redis, a lock per run (one run across PM2 instances)</td></tr>
               </tbody>
             </table>
           </div>
-          <pre><code>{`await cache.set('user:123', userData, 3600);
-const user = await cache.get<User>('user:123');
-await cache.del('user:123');
-await cache.incr('page:views');
-await cache.mset([['k1', v1], ['k2', v2]]);`}</code></pre>
         </section>
 
         <!-- ── Logger ── -->
         <section id="sm-logger" class="doc-section">
           <div class="section-accent"></div>
           <h2><span class="section-icon">&#9679;</span> Logger &amp; Transports</h2>
-          <p>Pino-based structured logging with WebSocket broadcast and transport system.</p>
+          <p>Pino-based, with a custom <code>success</code> level, optional WebSocket broadcast and pluggable transports.</p>
+          <pre><code>{`katax.logger.log('user', user, 'items:', items.length);   // like console.log: any values
+katax.logger.log('%s has %d items', 'cart', 2);           // util.format placeholders
 
-          <pre><code>{`// All log levels
-katax.logger.trace('trace message');
-katax.logger.debug('debug message');
-katax.logger.info({ message: 'Server started', port: 3000 });
-katax.logger.warn({ message: 'High memory', percent: 85 });
-katax.logger.error({ message: 'Query failed', error: err });
-katax.logger.fatal('fatal error');
+katax.logger.info('Server started');
+katax.logger.info({ message: 'Payment', amount: 100 }, { persist: true });
+katax.logger.success({ message: 'User registered', userId });
+katax.logger.error({ message: 'Failed', err });
 
-// Child logger with context
-const log = katax.logger.child({ service: 'payments', userId: 123 });
-log.info({ message: 'Payment processed' });
-
-// Routing options go in the second argument (never sent to transports)
-katax.logger.info({ message: 'Trade executed', amount: 100 }, { broadcast: true, room: 'admins' });
-katax.logger.error('Payment failed', { persist: true, skipTelegram: true });`}</code></pre>
+const log = katax.logger.child({ service: 'payments' });  // reaches the parent's transports`}</code></pre>
 
           <h3>Transports</h3>
           <pre><code>{`import { RedisTransport, TelegramTransport, CallbackTransport } from 'katax-service-manager';
+import { getRedis } from './infra/redis.js';
 
-// Redis transport
-const redisTransport = new RedisTransport(katax.db('cache') as IRedisDatabase, {
-  streamKey: 'katax:logs', name: 'redis-errors',
-});
-redisTransport.filter = (log) => log.level === 'error' || log.persist === true;
-katax.logger.addTransport(redisTransport);
-
-// Telegram
-const telegram = new TelegramTransport({
+katax.logger.addTransport(new RedisTransport(getRedis(), { streamKey: 'katax:logs', maxLen: 20000 }));
+katax.logger.addTransport(new TelegramTransport({
   botToken: katax.envRequired('TELEGRAM_BOT_TOKEN'),
   chatId: katax.envRequired('TELEGRAM_ALERTS_CHAT_ID'),
   levels: ['error', 'fatal'],
-  includePersist: true, parseMode: 'Markdown',
-});
-katax.logger.addTransport(telegram);
-
-// Management
-katax.logger.removeTransport('telegram-errors');
-await katax.logger.closeTransports();`}</code></pre>
+}));
+katax.logger.addTransport(new CallbackTransport(async (log) => { await send(log); }, 'custom'));`}</code></pre>
         </section>
 
-        <!-- ── WebSocket ── -->
-        <section id="sm-ws" class="doc-section">
-          <div class="section-accent"></div>
-          <h2><span class="section-icon">&#9679;</span> WebSocket (Socket.IO)</h2>
-          <pre><code>{`// Shared with Express (preferred)
-const httpServer = createServer(app);
-await katax.socket({
-  name: 'main', httpServer,
-  cors: { origin: '*' },
-});
-
-// Standalone with auth
-await katax.socket({
-  name: 'events', port: 3001,
-  enableAuth: true,
-  authValidator: async (token) => token === katax.envRequired('WS_SECRET'),
-});
-
-const ws = katax.ws('main');`}</code></pre>
-
-          <div class="table-wrapper">
-            <table>
-              <thead><tr><th style="width:30%">Method</th><th>Description</th></tr></thead>
-              <tbody>
-                <tr><td><code>emit(event, data, room?)</code></td><td>Emit event (optionally to room)</td></tr>
-                <tr><td><code>emitToRoom(room, event, data)</code></td><td>Emit to specific room</td></tr>
-                <tr><td><code>on(event, handler)</code></td><td>Listen for events</td></tr>
-                <tr><td><code>onConnection(handler)</code></td><td>Handle new connections</td></tr>
-                <tr><td><code>hasRoomListeners(room)</code></td><td>Has listeners in room?</td></tr>
-                <tr><td><code>getRoomClientsCount(room)</code></td><td>Clients in room</td></tr>
-                <tr><td><code>hasConnectedClients()</code></td><td>Any clients connected?</td></tr>
-                <tr><td><code>getConnectedClientsCount()</code></td><td>Total connected clients</td></tr>
-                <tr><td><code>close()</code></td><td>Close WebSocket server</td></tr>
-                <tr><td><code>getServer()</code></td><td>Underlying Socket.IO Server (on the class, not on the <code>IWebSocketService</code> type: cast to use it)</td></tr>
-              </tbody>
-            </table>
-          </div>
-
-          <pre><code>{`ws.onConnection((socket) => {
-  socket.on('message', (data) => { ... });
-  socket.emit('welcome', { status: 'connected' });
-  socket.join('room-123');
-  socket.leave('room-123');
-});`}</code></pre>
-        </section>
-
-        <!-- ── Cron ── -->
-        <section id="sm-cron" class="doc-section">
-          <div class="section-accent"></div>
-          <h2><span class="section-icon">&#9679;</span> Cron Service</h2>
-          <p>Loads <code>node-cron</code> on first use. <code>katax.cron()</code> returns a Promise: await it to catch invalid schedules. <code>katax.cronService</code> is available after the first <code>katax.cron()</code>.</p>
-          <pre><code>{`await katax.cron({
-  name: 'process-assets',
-  schedule: '*/10 6-15 * * 1-5',
-  task: processAssets,
-  runOnInit: katax.isProd,
-  timezone: 'America/Mexico_City',
-  enabled: true,
-});
-
-// Advanced management
-katax.cronService.getJobs();
-await katax.cronService.startJob('process-assets');
-katax.cronService.stopJob('process-assets');
-katax.cronService.removeJob('process-assets');
-katax.cronService.stopAll();`}</code></pre>
-        </section>
-
-        <!-- ── Registry / Health ── -->
-        <section id="sm-registry" class="doc-section">
-          <div class="section-accent"></div>
-          <h2><span class="section-icon">&#9679;</span> Registry &amp; Health Check</h2>
-
-          <pre><code>{`await katax.init({
-  registry: {
-    url: 'https://dashboard.example.com/api/services',
-    apiKey: katax.env('REGISTRY_KEY'),
-    heartbeatInterval: 30000,
-    requestTimeoutMs: 5000,
-    retryAttempts: 2,
-    retryBaseDelayMs: 300,
-    metadata: { env: katax.nodeEnv, region: 'us-east' },
-  },
-});
-
-// Or custom handler
-registry: {
-  handler: {
-    register: async (info) => { ... },
-    heartbeat: async (info) => { ... },
-    unregister: async (payload) => { ... },
-  }
-}
-
-katax.isRegistered;         // boolean
-katax.getServiceInfo();     // ServiceInfo | null`}</code></pre>
-
-          <h3>Health Check</h3>
-          <pre><code>{`const health = await katax.healthCheck();
-// { status: 'healthy' | 'degraded' | 'unhealthy',
-//   services: { databases: {}, sockets: {}, cron: boolean },
-//   timestamp: number }`}</code></pre>
-        </section>
-
-        <!-- ── Bridge / Heartbeat ── -->
+        <!-- ── Registry / Bridge ── -->
         <section id="sm-bridge" class="doc-section">
           <div class="section-accent"></div>
-          <h2><span class="section-icon">&#9679;</span> Redis Stream Bridge &amp; Heartbeat</h2>
+          <h2><span class="section-icon">&#9679;</span> Stream Bridge, Heartbeat &amp; Registry</h2>
+          <p>Dashboard helpers. They take the app's own node-redis client and socket.io <code>Server</code>; the bridge opens its own duplicate Redis connection for the blocking <code>XREADGROUP</code>, so it never stalls the shared client.</p>
+          <pre><code>{`import { getRedis } from './infra/redis.js';
+import { getIo } from './infra/socket.js';
 
-          <h3>Stream Bridge</h3>
-          <pre><code>{`const bridge = katax.bridge('cache', 'main', {
-  appName: 'my-api',
-  streamKey: 'katax:logs',
-  group: 'katax-bridge-my-api',
-  batchSize: 10,
-  blockTimeout: 2000,
-});
-await bridge.start();
-bridge.isRunning();
-bridge.stop();`}</code></pre>
+await katax.bridge({ redis: getRedis(), socket: getIo(), appName: katax.appName, streamKey: 'katax:logs' }).start();
+katax.heartbeat({ app: katax.appName, port: PORT, version: katax.version, redis: getRedis(), socket: getIo() });
+// both are stopped by katax.shutdown()
 
-          <h3>Heartbeat</h3>
-          <pre><code>{`// Managed (auto-cleanup on shutdown)
-katax.heartbeat(
-  { app: katax.appName, port: 3000, version: katax.version, intervalMs: 10000 },
-  'cache', 'main',
-);
-
-// Manual helpers
-import { registerProjectInRedis, startHeartbeat } from 'katax-service-manager';
-await registerProjectInRedis(redisDb, { app: katax.appName, version: katax.version, port: PORT });
-const hb = startHeartbeat(redisDb, { app: katax.appName, port: PORT, intervalMs: 10000 }, ws);
-hb?.stop();`}</code></pre>
+await katax.init({ registry: { url, apiKey, heartbeatInterval: 30000 } });   // HTTP registry
+katax.getServiceInfo();`}</code></pre>
         </section>
 
         <!-- ── Bootstrap ── -->
         <section id="sm-bootstrap" class="doc-section">
           <div class="section-accent"></div>
           <h2><span class="section-icon">&#9679;</span> Bootstrap Template</h2>
-          <pre><code>{`import { katax } from 'katax-service-manager';
+          <p>What <code>katax init</code> generates (PostgreSQL + Redis + cron + Socket.IO on the Express port).</p>
+          <pre><code>{`import 'dotenv/config';
 import { createServer } from 'http';
+import { katax } from 'katax-service-manager';
 import app from './app.js';
+import { listen } from './infra/http.js';
+import { connectPostgres } from './infra/postgres.js';
+import { connectRedis } from './infra/redis.js';
+import { createSocketServer } from './infra/socket.js';
+import { registerJobs } from './jobs.js';
 
 async function bootstrap(): Promise<void> {
   try {
     await katax.init({
-      loadEnv: true,
-      logger: { level: katax.env('LOG_LEVEL', 'info') as any, prettyPrint: katax.isDev, enableBroadcast: true },
+      logger: { level: katax.env('LOG_LEVEL', 'info') as 'info', prettyPrint: katax.isDev },
+      shutdownTimeoutMs: 10_000,
     });
 
-    await katax.database({
-      name: 'main', type: 'postgresql',
-      connection: {
-        host: katax.envRequired('DB_HOST'),
-        port: katax.env('DB_PORT', 5432),
-        database: katax.envRequired('DB_NAME'),
-        user: katax.envRequired('DB_USER'),
-        password: katax.envRequired('DB_PASSWORD'),
-      },
-      pool: { max: 10, min: 2 },
-    });
+    await connectPostgres();   // each infra module registers itself with katax
+    await connectRedis();
+    registerJobs();
 
-    await katax.database({
-      name: 'cache', type: 'redis',
-      connection: { host: katax.env('REDIS_HOST', '127.0.0.1'), port: 6379 },
-    });
-
-    const PORT = katax.env('PORT', '3000');
-    const httpServer = createServer(app);
-    await katax.socket({ name: 'main', httpServer, cors: { origin: '*' } });
-
-    await katax.cron({ name: 'cleanup', schedule: '0 3 * * *', task: async () => { /* nightly */ } });
-
-    httpServer.listen(PORT, () => {
-      katax.logger.info({ message: 'Server running on http://localhost:' + PORT });
-    });
-    // SIGTERM/SIGINT are handled by katax (graceful shutdown)
-  } catch (err) {
-    console.error('Bootstrap failed:', err);
+    const PORT = katax.env('PORT', 3000);
+    const server = await listen(createServer(app), PORT);   // after the pools: closes before them
+    createSocketServer(server);                             // after listen(): closes first
+    katax.logger.info({ message: 'Server running on port ' + PORT });
+  } catch (error) {
+    console.error('Failed to start application:', error);
+    await katax.shutdown().catch(() => undefined);
     process.exit(1);
   }
 }
@@ -1019,25 +814,54 @@ async function bootstrap(): Promise<void> {
 void bootstrap();`}</code></pre>
         </section>
 
+        <!-- ── Migration ── -->
+        <section id="sm-migration" class="doc-section">
+          <div class="section-accent"></div>
+          <h2><span class="section-icon">&#9679;</span> Migrating from 0.6</h2>
+          <p>The connection-owning API still works in 0.7.x and emits a <code>DeprecationWarning</code> once per process. It is removed in 1.0.0, not before <strong>2027-03-08</strong>. MySQL and MongoDB go away with it.</p>
+          <div class="table-wrapper">
+            <table>
+              <thead><tr><th style="width:45%">Deprecated</th><th>Replacement</th></tr></thead>
+              <tbody>
+                <tr><td><code>katax.database()</code> / <code>katax.db()</code></td><td><code>connectPostgres()</code> / <code>connectRedis()</code>, <code>db()</code> in <code>shared/db.ts</code>, <code>getPool()</code>, <code>getRedis()</code></td></tr>
+                <tr><td><code>katax.socket()</code> / <code>katax.ws()</code></td><td><code>createSocketServer()</code> / <code>getIo()</code></td></tr>
+                <tr><td><code>katax.cron()</code> / <code>katax.cronService</code></td><td><code>schedule()</code> from <code>src/infra/cron.ts</code></td></tr>
+                <tr><td><code>katax.cache()</code></td><td><code>new CacheService(getRedis())</code></td></tr>
+                <tr><td><code>katax.bridge('redis', 'main', config)</code></td><td><code>katax.bridge(&#123; redis, socket, ...config &#125;)</code></td></tr>
+                <tr><td><code>katax.heartbeat(opts, 'redis', 'main')</code></td><td><code>katax.heartbeat(&#123; ...opts, redis, socket &#125;)</code></td></tr>
+              </tbody>
+            </table>
+          </div>
+          <pre><code>{`npm i katax-service-manager@^0.7.0 && npm i -g katax-cli@^1.8.0
+katax add infra http postgres redis cron socket   # writes src/infra/*, migrates shared/db.ts
+# rewire src/index.ts (above), add kill_timeout: 12000 to ecosystem.config.cjs
+node --trace-deprecation dist/index.js            # find any call left`}</code></pre>
+          <p><code>db().query&lt;Row[]&gt;()</code> and <code>withTransaction()</code> keep their API, so repositories don't change.</p>
+        </section>
+
         <!-- ═══ KATAX-CLI ═══ -->
 
         <section id="cli" class="doc-section">
           <div class="section-accent"></div>
-          <h2><span class="section-icon">&#9679;</span> katax-cli</h2>
-          <p>CLI for scaffolding Express + TypeScript APIs, generating CRUD/endpoints/repositories, OpenAPI docs, and managing VPS deployments with PM2.</p>
+          <h2><span class="section-icon">&#9679;</span> katax-cli <code>1.8.0</code></h2>
+          <p>Scaffolds Express + TypeScript APIs, generates complete resources and the app-owned infra clients, builds OpenAPI 3.1 at runtime, and deploys to a VPS with PM2. Run every command from the project root.</p>
 
           <div class="cards">
             <article class="card">
               <h3>Scaffold <span>init</span></h3>
-              <p>Complete Express + TypeScript project with interactive prompts for DB, auth, validation, Swagger, katax-service-manager, WebSocket and Redis. Installs dependencies.</p>
+              <p>Express + TypeScript project: PostgreSQL, Redis, JWT, WebSocket, cron, registry, hooks. <code>src/infra/*</code> clients registered with katax, runtime OpenAPI at <code>/docs</code>.</p>
             </article>
             <article class="card">
-              <h3>Generate <span>endpoint &amp; CRUD</span></h3>
-              <p>Generates validators, controllers, handlers and routes (controllers start with sample data + TODOs). Nested resources supported. Auto-regenerates OpenAPI docs.</p>
+              <h3>Generate <span>add endpoint</span></h3>
+              <p>validator, types, repository, controller, handler, routes, row type and migration. Sub-resources with parent ownership checks.</p>
+            </article>
+            <article class="card">
+              <h3>Infra <span>add infra</span></h3>
+              <p><code>http</code>, <code>postgres</code>, <code>redis</code>, <code>cron</code>, <code>socket</code> for existing projects; migrates off the deprecated <code>katax.database()</code>.</p>
             </article>
             <article class="card">
               <h3>Deploy <span>PM2</span></h3>
-              <p>Full VPS deployment workflow: init (clone + PM2), update (pull + restart), rollback, logs, and status.</p>
+              <p>init (clone + PM2), update (fast-forward + reload), rollback, logs and status.</p>
             </article>
           </div>
         </section>
@@ -1047,236 +871,102 @@ void bootstrap();`}</code></pre>
           <div class="section-accent"></div>
           <h2><span class="section-icon">&#9679;</span> Commands</h2>
 
-          <h3><code>katax init [project-name]</code></h3>
-          <p>Scaffolds a complete Express + TypeScript + katax-core project.</p>
+          <h3><code>katax init [name]</code></h3>
+          <p>Prompts: description, database (PostgreSQL or none), Redis, auth (JWT or none), WebSocket (same or separate port), cron jobs, Katax registry, lifecycle hooks, print the endpoint map at startup, port, git, package manager.</p>
           <div class="table-wrapper">
             <table>
               <thead><tr><th style="width:25%">Flag</th><th>Description</th></tr></thead>
               <tbody>
-                <tr><td><code>-f, --force</code></td><td>Use an existing directory (files are overwritten)</td></tr>
-                <tr><td><code>--pm &lt;npm|pnpm&gt;</code></td><td>Default package manager in the prompt (default: pnpm)</td></tr>
-                <tr><td><code>--ignore-scripts</code></td><td>Default answer: install with lifecycle scripts disabled</td></tr>
-                <tr><td><code>--write-npmrc</code></td><td>Default answer: write <code>.npmrc</code> with <code>ignore-scripts=true</code></td></tr>
+                <tr><td><code>-f, --force</code></td><td>Use an existing directory</td></tr>
+                <tr><td><code>--pm &lt;npm|pnpm&gt;</code></td><td>Package manager</td></tr>
+                <tr><td><code>--no-install</code></td><td>Don't install dependencies</td></tr>
+                <tr><td><code>--ignore-scripts</code> / <code>--write-npmrc</code></td><td>Install with lifecycle scripts disabled / persist it in <code>.npmrc</code></td></tr>
               </tbody>
             </table>
           </div>
+          <pre><code>{`src/index.ts      import 'dotenv/config' first, katax.init, connectPostgres/connectRedis, registerJobs,
+                  listen() last, Socket.IO after listen()
+src/infra/        http.ts + postgres.ts, redis.ts, socket.ts, cron.ts as chosen
+src/jobs.ts       registerJobs() (cron)
+src/app.ts        helmet, CORS, /api limiter, runtime OpenAPI (/docs, /openapi.json), 404, error middleware
+src/shared/       api.utils, errors.utils, null.utils, db.ts (db(), withTransaction), pagination, openapi.utils...
+ecosystem.config.cjs   fork, 1 instance, kill_timeout 12000`}</code></pre>
 
-          <h3><code>katax add endpoint &lt;name&gt;</code></h3>
-          <p>Add a new endpoint with validator, controller, handler, and routes. HTTP methods, rate limiter and body fields are chosen in prompts; the route comes from the name (<code>admin/users</code> &rarr; <code>/api/admin/users</code>). The <code>-m</code> and <code>-p</code> flags are accepted but currently ignored.</p>
-
-          <h3><code>katax generate crud &lt;resource-name&gt;</code></h3>
-          <p>Aliases: <code>gen</code>, <code>g</code>. Generates CRUD endpoints: list, get by ID, create, update, delete.</p>
+          <h3><code>katax add endpoint &lt;path&gt;</code></h3>
+          <p>Aliases <code>katax gen endpoint</code>, <code>katax gen crud</code>. In scripts and agents always pass <code>--fields</code> and <code>--no-interactive</code>.</p>
+          <pre><code>{`katax add endpoint habits --fields "name:string, reward:text?, starts_on:date?" --no-interactive
+katax add endpoint habits/:habitId/reminders --fields "remind_at:string" --no-interactive
+katax add endpoint news --public --methods list,get --fields "title:string, body:text" --no-interactive`}</code></pre>
           <div class="table-wrapper">
             <table>
-              <thead><tr><th style="width:25%">Flag</th><th>Description</th></tr></thead>
+              <thead><tr><th style="width:25%">Option</th><th>Description</th></tr></thead>
               <tbody>
-                <tr><td><code>--no-auth</code></td><td>Default "no" for the auth prompt. Auth uses <code>authenticateToken</code> from <code>jwt.utils.ts</code> (JWT projects only)</td></tr>
+                <tr><td><code>--methods &lt;list&gt;</code></td><td><code>list,get,create,update,delete</code> (update is PATCH)</td></tr>
+                <tr><td><code>--id &lt;type&gt;</code></td><td><code>uuid</code> (default), <code>number</code>, <code>string</code></td></tr>
+                <tr><td><code>--fields &lt;spec&gt;</code></td><td><code>name:type</code>; <code>?</code> = optional/nullable. Types: string, text, int, number, boolean, date, datetime, email, uuid, <code>enum(a|b)</code></td></tr>
+                <tr><td><code>--table</code> / <code>--singular</code></td><td>Override the table name / singular form</td></tr>
+                <tr><td><code>--public</code> / <code>--no-repository</code></td><td>Mounted before auth / no table</td></tr>
+                <tr><td><code>-d, --dry-run</code> / <code>-f, --force</code></td><td>Preview / overwrite</td></tr>
               </tbody>
             </table>
           </div>
 
-          <h3><code>katax generate repository &lt;name&gt;</code></h3>
-          <p>Writes <code>src/api/&lt;name&gt;/&lt;name&gt;.repository.ts</code>: a class over a <code>katax.database()</code> connection (PostgreSQL, MySQL or MongoDB) with <code>findAll()</code>, <code>findById()</code>, <code>exists()</code>, <code>create()</code>, <code>update()</code>, <code>delete()</code>.</p>
+          <h3><code>katax add infra &lt;modules...&gt;</code></h3>
+          <p>Writes <code>src/infra/&lt;module&gt;.ts</code> for <code>http</code>, <code>postgres</code>, <code>redis</code>, <code>cron</code> and <code>socket</code>, prints the missing <code>npm install</code> line and how to wire each module. Never overwrites without <code>--force</code>. Adding <code>postgres</code> rewrites a <code>shared/db.ts</code> that still uses <code>katax.db()</code> (same <code>db()</code> / <code>withTransaction()</code> API). <code>cron</code> takes a Redis lock per run when <code>src/infra/redis.ts</code> exists.</p>
+          <pre><code>{`katax add infra postgres redis cron --dry-run
+katax add infra socket --force`}</code></pre>
 
-          <h3><code>katax generate docs</code></h3>
-          <p>Writes an OpenAPI 3.0 spec to <code>src/openapi.json</code> and Swagger UI at <code>/docs</code>. Run <code>katax fix docs</code> once so the build copies the spec to <code>dist/</code> for production.</p>
-          <div class="table-wrapper">
-            <table>
-              <thead><tr><th style="width:25%">Flag</th><th>Description</th></tr></thead>
-              <tbody>
-                <tr><td><code>-f, --force</code></td><td>Force regeneration</td></tr>
-                <tr><td><code>-o, --output &lt;path&gt;</code></td><td>Output path (default: src/openapi.json)</td></tr>
-                <tr><td><code>-p, --port &lt;port&gt;</code></td><td>Server port</td></tr>
-                <tr><td><code>-u, --url &lt;url&gt;</code></td><td>Production server URL</td></tr>
-              </tbody>
-            </table>
-          </div>
+          <h3><code>katax deploy</code></h3>
+          <pre><code>{`katax deploy init                 # clone, ecosystem.config.cjs, .env from .env.example, install, build, pm2 start
+katax deploy update [-y] [--hard] # fast-forward pull, install, build, pm2 reload --update-env
+katax deploy rollback -c 2 -y     # back 2 commits, rebuild, reload
+katax deploy logs -f              # pm2 logs
+katax deploy status               # pm2 list`}</code></pre>
+          <p>Uses the lockfile's package manager; new files in <code>migrations/</code> are listed, never applied automatically.</p>
 
           <h3><code>katax info</code></h3>
-          <p>Aliases: <code>status</code>, <code>ls</code>. Shows project info, katax package versions (and available updates), and routes.</p>
-
-          <h3>Deploy</h3>
-          <pre><code>{`katax deploy init       # Initial PM2 setup (repo, branch, path, cluster, memory, env)
-katax deploy update     # Pull, rebuild, restart
-  -b, --branch <branch>
-  --hard                # Hard reset
-  -a, --app-name <name>
-katax deploy rollback   # Revert commits
-  -c, --commits <n>     # Default: 1
-  -a, --app-name <name>
-katax deploy logs       # View PM2 logs
-  -l, --lines <n>
-  -f, --follow
-  -a, --app-name <name>
-katax deploy status     # Show PM2 apps
-
-# Default is cluster mode with max instances: pick 1 instance when using
-# Socket.IO (needs sticky sessions) or the in-memory rate limiter.`}</code></pre>
-
-          <h3>Fix</h3>
-          <pre><code>{`katax fix docs        # Patch build script to copy openapi.json
-  --skip-install
-katax fix all         # Apply all fixes
-  --skip-install
-katax fix list        # List available patches`}</code></pre>
-
-          <h3>Global Options</h3>
-          <pre><code>{`--no-color     # Disable colored output
---verbose      # Enable verbose logging
--v, --version  # Show version`}</code></pre>
-
-          <h3>Examples</h3>
-          <pre><code>{`katax init my-api --pm pnpm --ignore-scripts --write-npmrc
-katax add endpoint admin/audit/logs
-katax generate crud admin/users --no-auth
-katax generate repository products
-katax generate docs -u https://api.example.com
-katax deploy update -b production --hard`}</code></pre>
+          <p>Aliases <code>status</code>, <code>ls</code>: project structure, dependencies and routes.</p>
         </section>
 
-        <!-- ── Generators / Templates ── -->
-        <section id="cli-generators" class="doc-section">
-          <div class="section-accent"></div>
-          <h2><span class="section-icon">&#9679;</span> Generators &amp; Templates</h2>
-
-          <div class="reference-grid">
-            <article class="reference-card">
-              <h4>Validator Generator</h4>
-              <p><code>k.object()</code> schemas per field, <code>kataxInfer</code> types and <code>validate*()</code> functions built on <code>validateSchema()</code>.</p>
-            </article>
-            <article class="reference-card">
-              <h4>Controller Generator</h4>
-              <p>Business logic returning <code>ControllerResult&lt;T&gt;</code> via <code>createResponse.success()</code> / <code>createResponse.error()</code>.</p>
-            </article>
-            <article class="reference-card">
-              <h4>Handler Generator</h4>
-              <p>Express middleware chaining validator + controller with <code>sendResponse()</code>.</p>
-            </article>
-            <article class="reference-card">
-              <h4>Route Generator</h4>
-              <p>Express Router with method calls and JSDoc documentation.</p>
-            </article>
-            <article class="reference-card">
-              <h4>Router Updater</h4>
-              <p>Adds the import and <code>router.use()</code> to the main <code>routes.ts</code>. Prevents duplicates.</p>
-            </article>
-            <article class="reference-card">
-              <h4>OpenAPI Generator</h4>
-              <p>Scans validators and routes, generates OpenAPI 3.0 spec.</p>
-            </article>
-          </div>
-
-          <h3>Shared Utilities</h3>
-          <div class="reference-grid">
-            <article class="reference-card">
-              <h4>API Utils</h4>
-              <ul>
-                <li><code>ControllerResult&lt;T&gt;</code> type (with pagination and cookies)</li>
-                <li><code>createResponse.success/error/validation/unauthorized/forbidden/custom</code></li>
-                <li><code>createSuccessResult()</code> &middot; <code>createErrorResult()</code></li>
-                <li><code>validateSchema()</code></li>
-                <li><code>sendResponse()</code></li>
-                <li><code>setCookie()</code> &middot; <code>clearCookie()</code></li>
-              </ul>
-            </article>
-            <article class="reference-card">
-              <h4>Stream Utils (SSE)</h4>
-              <ul>
-                <li><code>initSSE()</code> &middot; <code>sendSSEEvent()</code></li>
-                <li><code>sendSSEComment()</code> &middot; <code>closeSSE()</code></li>
-                <li><code>SSEStream</code> class (<code>send</code>, <code>sendError</code>, <code>close</code>, <code>isClosed</code>)</li>
-                <li><code>sendChunked()</code> &middot; <code>streamAsyncIterator()</code> &middot; <code>streamArray()</code></li>
-              </ul>
-            </article>
-            <article class="reference-card">
-              <h4>Auth Utils</h4>
-              <ul>
-                <li><code>hashPassword()</code> &middot; <code>verifyPassword()</code> (bcryptjs)</li>
-                <li><code>hashPasswordArgon2()</code> &middot; <code>verifyPasswordArgon2()</code></li>
-                <li><code>generateToken()</code> &middot; <code>verifyToken()</code> &middot; <code>decodeToken()</code> &middot; <code>generateRefreshToken()</code> (JWT)</li>
-                <li><code>generateRandomToken()</code> &middot; <code>generateNumericCode()</code></li>
-                <li><code>sha256()</code> &middot; <code>md5()</code> &middot; <code>encrypt()</code> &middot; <code>decrypt()</code> &middot; <code>secureCompare()</code></li>
-              </ul>
-            </article>
-          </div>
-
-          <h3>JWT Middleware (<code>jwt.utils.ts</code>)</h3>
-          <pre><code>{`import { authenticateToken, requireRole, generateTokens } from '../shared/jwt.utils.js';
-
-router.get('/admin', authenticateToken, requireRole('admin'), handler);
-const { accessToken, refreshToken } = generateTokens({ userId: user.id, email: user.email });`}</code></pre>
-        </section>
-
-        <!-- ── Skill ── -->
-        <section id="skill" class="doc-section">
-          <div class="section-accent"></div>
-          <h2><span class="section-icon">&#9679;</span> AI Skill &mdash; katax-ecosystem</h2>
-          <p>The Copilot/AI skill for the Katax ecosystem. Knows versions, exports, patterns, CLI commands and troubleshooting.</p>
-
-          <div class="cta-row">
-            <a class="cta-link primary" href="https://github.com/LOPIN6FARRIER/katax-service-manager/blob/main/.github/skills/katax-ecosystem/SKILL.md" target="_blank" rel="noopener noreferrer">View on GitHub</a>
-            <a class="cta-link" href="https://raw.githubusercontent.com/LOPIN6FARRIER/katax-service-manager/main/.github/skills/katax-ecosystem/SKILL.md" target="_blank" rel="noopener noreferrer">Download SKILL.md</a>
-          </div>
-
-          <div class="reference-grid">
-            <article class="reference-card">
-              <h4>What it covers</h4>
-              <ul>
-                <li>Versions and exports of each package</li>
-                <li>All schema types and their methods</li>
-                <li>All services and their API</li>
-                <li>All CLI commands with options</li>
-                <li>Complete bootstrap template</li>
-                <li>Troubleshooting and gotchas</li>
-              </ul>
-            </article>
-            <article class="reference-card">
-              <h4>When to invoke it</h4>
-              <ul>
-                <li>Create/extend APIs with Katax</li>
-                <li>Design validations with katax-core</li>
-                <li>Bootstrap with katax-service-manager</li>
-                <li>Generate endpoints/CRUD/repos with CLI</li>
-                <li>Configure DB, cache, cron, WebSocket</li>
-                <li>Deploy on VPS with PM2</li>
-              </ul>
-            </article>
-          </div>
-        </section>
-
-        <!-- ── Claude Code Plugin ── -->
+        <!-- ── Plugin ── -->
         <section id="plugin" class="doc-section">
           <div class="section-accent"></div>
-          <h2><span class="section-icon">&#9679;</span> Claude Code Plugin</h2>
-          <p>Everything below packaged as a <strong>Claude Code plugin</strong>: 5 skills covering the full ecosystem, plus a subagent that scaffolds new katax projects end to end (bootstrap, production hardening, optional MCP server). Install once, available in any repo.</p>
+          <h2><span class="section-icon">&#9679;</span> Claude Plugin &mdash; katax-skills <code>1.6.0</code></h2>
+          <p>The katax standard packaged for Claude: skills with references and copy-ready templates, the <code>katax-project-builder</code> agent, commands, and hooks that run the <code>katax-audit</code> script after every TypeScript write.</p>
 
-          <h3>Install</h3>
+          <h3>Install (Claude Code)</h3>
           <pre><code>{`/plugin marketplace add LOPIN6FARRIER/katax-core-page
 /plugin install katax-skills@katax-marketplace`}</code></pre>
-          <p>If the install summary says <code>Run /reload-plugins to activate.</code>, run that command.</p>
+          <p>Already installed: <code>/plugin marketplace update katax-marketplace</code>. If the summary says <code>Run /reload-plugins to activate.</code>, run that command.</p>
 
           <div class="reference-grid">
             <article class="reference-card">
-              <h4>Skills included</h4>
+              <h4>Skills</h4>
               <ul>
-                <li><code>katax-core</code> &mdash; validation schema API</li>
-                <li><code>katax-cli</code> &mdash; scaffolding &amp; generators</li>
-                <li><code>katax-service-manager</code> &mdash; bootstrap &amp; runtime</li>
-                <li><code>katax-ecosystem</code> &mdash; cross-package guidance + production hardening (rate limiting, CORS, Helmet, cookies, sessions)</li>
-                <li><code>katax-mcp-server</code> &mdash; MCP server + OAuth 2.1 for Claude connectors</li>
+                <li><code>katax-ecosystem</code> &mdash; the standard: layers, repositories and transactions, races, errors, sessions, security, rate limiting, cron, migrations, audit script</li>
+                <li><code>katax-service-manager</code> &mdash; lifecycle, <code>register()</code>, shutdown, logger, migrating off <code>katax.database()</code></li>
+                <li><code>katax-cli</code> &middot; <code>katax-core</code> &middot; <code>katax-mcp-server</code></li>
+                <li><code>katax-security-audit</code> &middot; <code>scope-interview</code> &middot; <code>test-strategy</code></li>
               </ul>
             </article>
             <article class="reference-card">
-              <h4>Agent included</h4>
+              <h4>Agent and commands</h4>
               <ul>
-                <li><code>katax-project-builder</code> &mdash; scaffolds a new production-ready katax API project: runs <code>katax init</code>, wires bootstrap, applies rate limiting/CORS/Helmet/cookies/sessions, and optionally adds a full MCP server with OAuth 2.1</li>
+                <li><code>katax-project-builder</code> &mdash; creates projects and resources, audits and migrates APIs</li>
+                <li><code>/katax-skills:katax-new-api</code> &middot; <code>/katax-skills:katax-add-resource</code></li>
+                <li><code>/katax-skills:katax-audit-api</code> &middot; <code>/katax-skills:katax-security-audit</code></li>
+              </ul>
+              <h4>Audit (hooks)</h4>
+              <ul>
+                <li>SQL outside repositories, leaked errors, default secrets, races on one-time tokens...</li>
+                <li>New: <code>deprecated-katax-api</code>, <code>pm2-kill-timeout</code>, <code>katax-service-manager-version</code></li>
               </ul>
             </article>
           </div>
 
           <div class="cta-row">
             <a class="cta-link primary" href="https://github.com/LOPIN6FARRIER/katax-core-page/tree/main/katax-skills-plugin" target="_blank" rel="noopener noreferrer">View plugin on GitHub</a>
-            <a class="cta-link" href="https://github.com/LOPIN6FARRIER/katax-core-page/blob/main/.claude-plugin/marketplace.json" target="_blank" rel="noopener noreferrer">View marketplace.json</a>
+            <a class="cta-link" href="https://github.com/LOPIN6FARRIER/katax-core-page/blob/main/katax-skills-plugin/CHANGELOG.md" target="_blank" rel="noopener noreferrer">Plugin changelog</a>
           </div>
         </section>
 
@@ -1285,9 +975,10 @@ const { accessToken, refreshToken } = generateTokens({ userId: user.id, email: u
           <div class="section-accent"></div>
           <h2><span class="section-icon">&#9679;</span> Current Published Status</h2>
           <ul>
-            <li><strong>katax-core 1.6.5:</strong> 30+ schema types, coercion, async validation, <code>validateSchema()</code>, file/base64, advanced email, union/intersection/discriminated union/lazy, preprocess, JSON Schema 2020-12 output, error utilities. <em>Next release:</em> <code>toJsonSchema()</code> fixes (nullable, integer, strict, discriminated, recursive <code>$ref</code>) and <code>k.lazy(fn, name)</code>.</li>
-            <li><strong>katax-service-manager 0.6.1:</strong> Singleton/instance, typed DB (PostgreSQL/MySQL/MongoDB/Redis, RESP2), cache, cron and WebSocket loaded lazily (truly optional peers), transports (Redis/Telegram/Callback), registry, health, lifecycle hooks, stream bridge, heartbeat, automatic SIGTERM/SIGINT shutdown.</li>
-            <li><strong>katax-cli 1.6.2:</strong> Init with advanced prompts and pinned katax versions, update notices, CRUD/endpoint/repository generators, OpenAPI docs, PM2 deploy (init/update/rollback/logs/status), fixes, nested resources with safe path validation.</li>
+            <li><strong>katax-core 1.6.7:</strong> 30+ schema types, coercion, async validation, optional / nullable / nullish, discriminated unions, lazy, preprocess, <code>toJsonSchema()</code> (JSON Schema 2020-12 for OpenAPI 3.1 and MCP), error utilities.</li>
+            <li><strong>katax-service-manager 0.7.0:</strong> app lifecycle: <code>katax.register()</code> with ordered, time-bounded shutdown and health checks, <code>shutdownTimeoutMs</code>, <code>katax.logger.log()</code>, transports, bridge/heartbeat/registry with native clients. Connection-owning API deprecated until 1.0.0 (not before 2027-03-08).</li>
+            <li><strong>katax-cli 1.8.0:</strong> <code>src/infra/*</code> clients registered with katax, <code>katax add infra</code>, cron with a Redis lock, complete resources with <code>add endpoint</code>, runtime OpenAPI 3.1, PM2 deploy with <code>kill_timeout</code>.</li>
+            <li><strong>katax-skills 1.6.0:</strong> Claude plugin for the above.</li>
           </ul>
         </section>
       </main>

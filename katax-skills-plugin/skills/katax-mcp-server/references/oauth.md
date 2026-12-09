@@ -207,4 +207,4 @@ All use `standardHeaders: true, legacyHeaders: false`. The general `/api` limite
 
 ## Older variant (Redis store)
 
-These store registered clients and authorization codes in Redis (`mcp-oauth.store.ts` over `katax.db('redis')`: `mcp:client:<id>` without TTL, `mcp:code:<code>` with `EX 120`, consumed with GET then DEL). It works, but it adds a dependency on Redis for login and loses every registration if Redis is flushed; GET-then-DEL also lets two concurrent token requests redeem the same code: consume it with `GETDEL`. Prefer the stateless version above for new servers.
+These store registered clients and authorization codes in Redis (`mcp-oauth.store.ts` over the Redis client — `getRedis()` from `src/infra/redis.ts`, or the deprecated `katax.db('redis')` in older code: `mcp:client:<id>` without TTL, `mcp:code:<code>` with `EX 120`, consumed with GET then DEL). It works, but it adds a dependency on Redis for login and loses every registration if Redis is flushed; GET-then-DEL also lets two concurrent token requests redeem the same code: consume it with `GETDEL`. Prefer the stateless version above for new servers.

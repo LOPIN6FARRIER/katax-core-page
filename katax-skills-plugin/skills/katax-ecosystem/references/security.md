@@ -111,16 +111,23 @@ Never log passwords or hashes; compare with the library's `compare`, never by re
 
 ## 7. WebSockets
 
-`katax.socket({ enableAuth: true, authValidator })`. If the expected token is not configured, refuse every
-connection (and warn at boot) instead of accepting anonymous ones; a socket that carries the log stream or user
-events must never be open.
+Authenticate in a socket.io middleware on the server from `src/infra/socket.ts` (katax-cli 1.8). If the expected
+token is not configured, refuse every connection (and warn at boot) instead of accepting anonymous ones; a socket
+that carries the log stream or user events must never be open.
 
 ```ts
+// src/infra/socket.ts, inside createSocketServer(), before attach/listen
 const socketToken = katax.env('SOCKET_AUTH_TOKEN', '');
-if (!socketToken) console.warn('SOCKET_AUTH_TOKEN not set: WebSocket connections are refused.');
-await katax.socket({ name: 'main', httpServer, cors: { origin: allowedOrigins }, enableAuth: true,
-  authValidator: (token) => safeTokenEquals(token, socketToken) });
+if (!socketToken) katax.logger.warn({ message: 'SOCKET_AUTH_TOKEN not set: WebSocket connections are refused.' });
+server.use((socket, next) => {
+  const token = socket.handshake.auth?.token as string | undefined;
+  if (socketToken && token && safeTokenEquals(token, socketToken)) return next();
+  next(new Error('Unauthorized'));
+});
 ```
+
+For per-user sockets verify the access JWT the same way (`verifyAccessToken`) and join a `user:<id>` room.
+The deprecated `katax.socket({ enableAuth: true, authValidator })` (katax-service-manager < 0.7) did the same.
 
 ## 8. CORS, headers, caching
 
