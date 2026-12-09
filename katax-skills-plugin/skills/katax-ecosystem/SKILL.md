@@ -10,7 +10,7 @@ How every katax API is written. It was built by reading twelve real katax APIs a
 best implementation any of them had; everything you need is in this skill (rules here, code in `references/`,
 files to copy in `assets/templates/`, the checker in `scripts/katax-audit.mjs`).
 
-Versions this applies to: katax-core 1.6.7, katax-service-manager 0.6.1, katax-cli 1.7.1. Package details live in
+Versions this applies to: katax-core 1.6.7, katax-service-manager 0.7.0, katax-cli 1.8.0. Package details live in
 the sibling skills `katax-core`, `katax-service-manager`, `katax-cli` and `katax-mcp-server`.
 
 ## Levels
@@ -57,7 +57,8 @@ internals, one place per concern) and apply that.
   `UPDATE ... WHERE <still valid> RETURNING` or `GETDEL`; limits go in the write's `WHERE` or under
   `lockKey(tx, key)`; counters are `col = col + 1`; uniqueness is a `UNIQUE` constraint; ownership is in the write
   (`AND user_id = $n`); child resources are looked up and written under the parent in the URL
-  (`AND workspace_id = $n`), never by their own id alone; cron jobs run in `runExclusive`.
+  (`AND workspace_id = $n`), never by their own id alone; cron jobs run under a lock (`schedule()` from
+  `src/infra/cron.ts` with Redis, else `runExclusive`).
 
 **Errors** (`references/errors.md`)
 - Required: `AppError` helpers for expected failures, `toSafeErrorResult(error, { context })` in every catch,
@@ -81,9 +82,13 @@ internals, one place per concern) and apply that.
 - Required: MCP tools apply exactly the rules of the REST endpoint they mirror.
 
 **Production** (`references/production-hardening.md`)
-- Required: `import 'dotenv/config'` as the first line of `index.ts`; env validated at boot; rate limits in Redis
-  with fallback (template store), tiers by user / IP / API key; one Redis connection per use (logs, rate limit,
-  cache); `trust proxy`, `helmet()`, 1 MB body; runtime OpenAPI; PM2 fork with 1 instance unless planned.
+- Required: `import 'dotenv/config'` as the first line of `index.ts`; env validated at boot; the app creates its
+  clients in `src/infra/*` (katax-cli 1.8) and registers them with `katax.register()`, HTTP server last; rate limits
+  in Redis with fallback (template store), tiers by user / IP / API key; blocking Redis reads on their own
+  connection; `trust proxy`, `helmet()`, 1 MB body; runtime OpenAPI; PM2 fork with 1 instance unless planned,
+  `kill_timeout` above `shutdownTimeoutMs`.
+- Prohibited in new code: the deprecated `katax.database()` / `db()` / `socket()` / `ws()` / `cron()` / `cache()`
+  (katax-service-manager 0.7, removed in 1.0). Existing code migrates with `katax add infra`.
 
 **Tests**
 - How to choose, write and prune tests: skill `test-strategy` (investigate the project's runner first, ask how
@@ -110,7 +115,7 @@ internals, one place per concern) and apply that.
 - Required: schema changes only as numbered files in `migrations/`, applied at startup by the template runner
   (`shared/migrations.ts`): it creates `schema_migrations` if missing, takes an advisory lock, runs each file in
   its own transaction, records a checksum. Call it from katax's `afterInit` hook with a migration user that owns
-  the tables (`DB_MIGRATIONS_USER`, own `pg.Client`; recommended) or right after `katax.database({ name: 'main' })`
+  the tables (`DB_MIGRATIONS_USER`, own `pg.Client`; recommended) or right after `connectPostgres()`
   (pool), and let a failure stop the process (`migrations.md` §3).
 - Required: files after the baseline are idempotent (`IF NOT EXISTS` / `IF EXISTS` / `DO $$` guards); an applied
   file is never edited; one service owns each schema's migrations.
@@ -157,6 +162,6 @@ finishing. Issues already seen in real APIs, with how to recognise and fix them,
 | Running the audit, rules, exceptions, review checklist, report format | `references/audit.md` |
 | Problems found in real APIs | `references/known-issues.md` |
 | Schemas, modifiers, `toJsonSchema()` | skill `katax-core` |
-| `katax.init`, databases, logger, sockets, cron API | skill `katax-service-manager` |
+| `katax.init`, `katax.register`, shutdown, logger, bridge/heartbeat, migrating off `katax.database` | skill `katax-service-manager` |
 | Generator commands, flags and what to fix after generating | skill `katax-cli` |
 | MCP server + OAuth 2.1 | skill `katax-mcp-server` |

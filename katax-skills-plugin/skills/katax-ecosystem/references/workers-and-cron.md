@@ -8,39 +8,50 @@ tasks). It calls services and repositories like a controller does and never writ
 ```
 src/
 ├── workers/variants.worker.ts      # image thumbnails / video frames (sharp, ffmpeg)
+├── infra/cron.ts                   # schedule(): node-cron + Redis lock, registered with katax (katax-cli 1.8)
 ├── jobs/sessions-cleanup.job.ts    # one scheduled task per file
-├── jobs/index.ts                   # registers every job with katax.cron (called from index.ts)
+├── jobs/index.ts                   # registerJobs(): every schedule() call (called from index.ts)
 └── services/cleanup.service.ts     # the logic the jobs call (repositories underneath)
 ```
 
 ## Registering jobs
 
+`src/infra/cron.ts` comes from katax-cli 1.8 (`katax init` with cron, or `katax add infra cron`). `schedule()` never
+overlaps runs, logs errors instead of crashing, and on shutdown stops the schedules and waits for running jobs
+(it registers itself with `katax.register('cron', ...)`). With `src/infra/redis.ts` present each run takes a Redis
+lock (`SET NX PX` + compare-and-delete), so it runs **once across PM2 instances** and across the overlap of
+`pm2 reload`.
+
 ```ts
 // jobs/index.ts
-import { katax } from 'katax-service-manager';
-import { runExclusive } from '../shared/job-lock.utils.js';
+import { schedule } from '../infra/cron.js';
 import * as sessionsRepository from '../api/auth/sessions.repository.js';
 import { purgeExpiredTrash } from '../services/trash.service.js';
 
-export async function registerJobs(): Promise<void> {
-  await katax.cron({
+export function registerJobs(): void {
+  schedule({
     name: 'sessions-cleanup',
     schedule: '15 3 * * *',
     timezone: 'America/Mexico_City',
-    task: () => runExclusive('sessions-cleanup', () => sessionsRepository.deleteExpiredSessions(30))
+    task: () => sessionsRepository.deleteExpiredSessions(30),
   });
-  await katax.cron({
+  schedule({
     name: 'trash-purge',
     schedule: '0 * * * *',
-    task: () => runExclusive('trash-purge', purgeExpiredTrash)
+    lock: { ttlMs: 30 * 60_000 }, // longer than the job can take
+    task: purgeExpiredTrash,
   });
 }
 ```
 
-- **`runExclusive`** (`assets/templates/shared/job-lock.utils.ts`): every PM2 instance fires the same schedule,
-  and old and new processes overlap during `pm2 reload`. The advisory lock lets one run and the rest skip. It also
-  logs duration and errors, so a failing job never crashes the API.
-- **One unique name per job**; `katax.cronService.getJobs()` shows them.
+Call `registerJobs()` in `index.ts` after `connectRedis()` (the lock uses the client).
+
+- **No Redis in the API** (`infra/cron.ts` generated without the lock): run it as a single PM2 instance, or wrap the
+  task in **`runExclusive`** (`assets/templates/shared/job-lock.utils.ts`, a PostgreSQL advisory lock) with
+  `lock: false`.
+- **Deprecated `katax.cron()`** (katax-service-manager < 0.7 style, removed in 1.0): it fires on every instance;
+  until migrated, wrap every task in `runExclusive`.
+- **One unique name per job** (`schedule()` throws on a duplicate); the name is also the lock key.
 - **Idempotent work**: a run interrupted halfway must be safe to repeat (delete by condition, not by a list
   computed in memory an hour ago; process in batches with `LIMIT`).
 - **Retention jobs** for anything that grows without bound: expired sessions, trash past its window, activity
@@ -74,5 +85,6 @@ another API):
 
 - SQL in a service, worker or job (`db.query(...)` on a raw connection): move it to a repository so ownership,
   columns and transactions follow the same rules as everywhere else.
-- `setInterval` loops instead of `katax.cron` (no name, no visibility, no shutdown).
-- A job without `runExclusive` when the app can run with more than one instance.
+- `setInterval` loops instead of `schedule()` (no name, no lock, no shutdown).
+- A job without a lock (Redis lock in `schedule()`, or `runExclusive`) when the app can run with more than one
+  instance.

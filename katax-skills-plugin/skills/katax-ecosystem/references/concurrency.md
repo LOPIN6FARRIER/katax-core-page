@@ -165,22 +165,25 @@ repository function from another path.
 
 ## 8. Cron and background jobs
 
-Every PM2 instance runs the same `katax.cron` schedule, and during `pm2 reload` the old and new process overlap.
-Wrap every job:
+Every PM2 instance runs the same schedule, and during `pm2 reload` the old and new process overlap. Every job
+needs a lock:
 
 ```ts
-import { runExclusive } from '../shared/job-lock.utils.js';
+import { schedule } from '../infra/cron.js';
 
-await katax.cron({
-  name: 'trash-purge',
-  schedule: '0 * * * *',
-  task: () => runExclusive('trash-purge', () => trashService.purgeExpired())
-});
+// With src/infra/redis.ts: schedule() takes a Redis lock per run (SET NX PX + compare-and-delete release)
+schedule({ name: 'trash-purge', schedule: '0 * * * *', task: () => trashService.purgeExpired() });
+
+// Without Redis: PostgreSQL advisory lock
+schedule({ name: 'trash-purge', schedule: '0 * * * *', lock: false,
+  task: () => runExclusive('trash-purge', () => trashService.purgeExpired()) });
 ```
 
-`runExclusive` takes `pg_try_advisory_lock` on a dedicated connection: the second instance logs "already running
-elsewhere" and skips that run. It also logs duration and errors, so a failing job never crashes the process.
-Jobs should still be idempotent (a run interrupted halfway is retried next time).
+The instance that doesn't get the lock skips that run (debug log). `runExclusive`
+(`assets/templates/shared/job-lock.utils.ts`) takes `pg_try_advisory_lock` on a dedicated connection. Both log
+errors instead of crashing the process. The Redis lock's `ttlMs` (default 5 min) must be longer than the job takes,
+or a second instance can start it. Jobs should still be idempotent (a run interrupted halfway is retried next time).
+Code still on the deprecated `katax.cron()` has no lock: wrap each task in `runExclusive`.
 
 ## 9. Rate limiting
 

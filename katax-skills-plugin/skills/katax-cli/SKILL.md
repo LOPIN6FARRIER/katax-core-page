@@ -1,12 +1,12 @@
 ---
 name: katax-cli
-description: 'katax-cli 1.7.1: scaffolds Express + TypeScript APIs (katax init) and complete resources (katax add endpoint / gen endpoint / gen crud: validator, types, repository, controller, handler, routes, row type, migration), runtime OpenAPI 3.1 docs, and PM2 deploys (katax deploy). Use when creating a katax project, generating a resource or sub-resource, deciding which flags to pass, knowing what the generator writes and what still has to be changed to meet the katax standard, or deploying with katax deploy.'
-argument-hint: 'What katax-cli task? (init / add endpoint / deploy / info)'
+description: 'katax-cli 1.8.0: scaffolds Express + TypeScript APIs (katax init), complete resources (katax add endpoint / gen endpoint / gen crud: validator, types, repository, controller, handler, routes, row type, migration), the app-owned infra clients registered with katax (katax add infra http|postgres|redis|cron|socket), runtime OpenAPI 3.1 docs, and PM2 deploys (katax deploy). Use when creating a katax project, generating a resource or sub-resource, adding or migrating Postgres/Redis/cron/Socket.IO wiring, deciding which flags to pass, knowing what the generator writes and what still has to be changed to meet the katax standard, or deploying with katax deploy.'
+argument-hint: 'What katax-cli task? (init / add endpoint / add infra / deploy / info)'
 ---
 
 # katax-cli: project and resource generator
 
-**Version 1.7.1** · `npm i -g katax-cli` · Node >= 18 · run every command from the project root.
+**Version 1.8.0** · `npm i -g katax-cli` · Node >= 18 · run every command from the project root.
 
 The generator writes code that already follows most of the katax standard (see the `katax-ecosystem` skill).
 Run it first, then apply "Gaps against the standard" below; that is faster and more consistent than writing a
@@ -20,24 +20,27 @@ katax init my-api --pm npm --no-install
 ```
 
 Options: `-f/--force`, `--pm npm|pnpm`, `--ignore-scripts`, `--write-npmrc`, `--no-install`.
-Prompts: description, database (PostgreSQL or none), Redis, auth (JWT or none), WebSocket, Katax registry,
-lifecycle hooks, print the endpoint map at startup, port, git, package manager, DB credentials.
+Prompts: description, database (PostgreSQL or none), Redis, auth (JWT or none), WebSocket, cron jobs, Katax
+registry, lifecycle hooks, print the endpoint map at startup, port, git, package manager, DB credentials.
 
-Always generated: katax-core + katax-service-manager (singleton), OpenAPI 3.1 at `/docs` and `/openapi.json`, and
+Always generated: katax-core + katax-service-manager `^0.7.0`, OpenAPI 3.1 at `/docs` and `/openapi.json`, and
 the shared files:
 
 ```
-src/index.ts              import 'dotenv/config' first, katax.init, databases, printStartupRoutes
+src/index.ts              import 'dotenv/config' first, katax.init({ shutdownTimeoutMs }), connectPostgres/connectRedis,
+                          registerJobs, listen() last, Socket.IO after listen(), printStartupRoutes
+src/infra/                http.ts always; postgres.ts, redis.ts, socket.ts, cron.ts as chosen (see `katax add infra`)
+src/jobs.ts               registerJobs() with schedule() calls (cron only)
 src/app.ts                async-errors patch, trust proxy, helmet, CORS, /api limiter, mountApiDocs, 404, errorMiddleware
 src/api/routes.ts         public routes -> router.use(requireAuth) -> private routers
 src/shared/               api.utils (sendResponse, createResponse, toSafeErrorResult, validateComposed),
                           errors.utils (AppError + helpers, public error contract), null.utils (validateNormalized),
-                          db.ts (db(), withTransaction), pagination.utils, validation.utils (dateSchema),
+                          db.ts (db(), withTransaction over getPool()), pagination.utils, validation.utils (dateSchema),
                           openapi.utils (docs(), mountApiDocs), route-map/startup-routes, sanitize.utils,
                           jwt.utils + password.utils (JWT projects), async-errors, stream.utils
 src/middleware/           auth (requireAuth, requireRole), error, logger, api-key
 src/types/                db.types.ts, api.types.ts
-.env (real values) · .env.example (placeholders only) · ecosystem.config.cjs (fork, 1 instance) · migrations/
+.env (real values) · .env.example (placeholders only) · ecosystem.config.cjs (fork, 1 instance, kill_timeout 12000) · migrations/
 ```
 
 ## `katax add endpoint <path>`
@@ -74,7 +77,30 @@ Writes `src/api/<path>/<r>.{validator,types,repository,controller,handler,routes
 and check the parent belongs to the user. Missing shared files are created; existing ones are never overwritten.
 Naming comes from the last segment: `habits` -> `listHabits`, `getHabit`, `HabitRow`, `habitsRouter`.
 
-## Gaps against the standard (1.7.1)
+## `katax add infra <modules...>`
+
+The app creates its own clients; katax-service-manager 0.7 only manages their lifecycle. Each module creates the
+native client with its `'error'` listener and calls `katax.register()` (closed on shutdown, last registered first;
+reported in `/api/health`).
+
+```bash
+katax add infra http postgres redis cron socket   # any subset; --dry-run to preview, --force to overwrite
+```
+
+| Module | Use in `src/index.ts` | Notes |
+|---|---|---|
+| `http` | `const server = await listen(createServer(app), PORT)` **after** the others | drains in-flight requests (5 s grace) on shutdown |
+| `postgres` | `await connectPostgres()` | `getPool()`; rewrites a `shared/db.ts` still on `katax.db()` (same `db()`/`withTransaction()` API) |
+| `redis` | `await connectRedis()` | `getRedis()`; blocking reads need `getRedis().duplicate()` |
+| `cron` | `schedule({ name, schedule, task, timezone?, runOnStart?, lock? })` after `connectRedis()` | no overlap, waits for running jobs on shutdown; with `infra/redis.ts` a Redis lock per run (one run across PM2 instances), without it a warning |
+| `socket` | `createSocketServer(server)` after `listen()`, or `createSocketServer(port)` | `getIo()`; CORS from `cors.config.ts`; add auth with `io.use()` |
+
+It never overwrites an existing module without `--force`, prints the missing `npm install` line (and
+`katax-service-manager@^0.7.0` if older) and the wiring for each module. Unknown names (e.g. `mongo`) are
+rejected. To migrate an API off the deprecated `katax.database()` / `katax.socket()` / `katax.cron()`, see the
+`katax-service-manager` skill → "Migrating an API".
+
+## Gaps against the standard (1.8.0)
 
 The generated code compiles and is close to the standard, but `katax-ecosystem/scripts/katax-audit.mjs` flags
 these on a fresh project. Fix them right after generating; each fix is one of the plugin's templates
@@ -90,8 +116,8 @@ these on a fresh project. Fix them right after generating; each fix is one of th
 4. **`jwt.verify` without `algorithms`** and no minimum secret length in `shared/jwt.utils.ts`: replace it with
    the template `shared/jwt.utils.ts` (same exports).
 5. **In-memory `/api` limiter** in `app.ts`: use `apiLimiter` from the template
-   `middleware/rate-limit.middleware.ts` + `shared/rate-limit.store.ts`, and register the `ratelimit` Redis
-   connection (optional: without Redis it falls back to memory).
+   `middleware/rate-limit.middleware.ts` + `shared/rate-limit.store.ts` (uses `getRedis()` from `infra/redis.ts`
+   lazily; without Redis it falls back to memory).
 6. **Auth routes are not generated** (login/register/refresh/logout): build them with the sessions pattern in
    `katax-ecosystem/references/auth-and-sessions.md` and the template `config/cookie.config.ts`.
 7. Review the generated `.describe()` texts and validation rules (lengths, enums) for the real domain.
@@ -118,6 +144,12 @@ katax deploy status               # pm2 list
 ## `katax info`
 
 Aliases `status`, `ls`: project structure, dependencies and routes.
+
+## Changed in 1.8.0
+
+`index.ts` no longer calls `katax.database()` / `katax.socket()` (deprecated in katax-service-manager 0.7.0): it
+uses the `src/infra/*` modules. `shared/db.ts` uses the pg Pool directly. `add endpoint` creates
+`infra/postgres.ts` when it has to create a missing `db.ts`.
 
 ## Removed in 1.7.0
 

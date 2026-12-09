@@ -47,6 +47,24 @@ export function findKataxRoot(start) {
   }
 }
 
+/** [major, minor, patch] of the katax-service-manager range in the root package.json, or null. */
+const ksmCache = new Map();
+function ksmVersion(root) {
+  if (!ksmCache.has(root)) {
+    const pkg = readJson(path.join(root, 'package.json')) || {};
+    const range = { ...pkg.dependencies, ...pkg.devDependencies }['katax-service-manager'];
+    const m = typeof range === 'string' ? range.match(/(\d+)\.(\d+)\.(\d+)/) : null;
+    ksmCache.set(root, m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null);
+  }
+  return ksmCache.get(root);
+}
+
+/** a >= b for [major, minor, patch] */
+function versionAtLeast(a, b) {
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i];
+  return true;
+}
+
 function walk(dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (entry.isDirectory()) {
@@ -141,6 +159,7 @@ const SQL_IN_STRING = /(['"`])(?:(?!\1)[\s\S])*?\b(SELECT\s+[\w*(]|INSERT\s+INTO
 
 /**
  * Each rule: id, level, applies(kind, rel), check(src, ctx) -> [{ index, message }]
+ * ctx: { ksm: [major, minor, patch] of katax-service-manager in package.json, or null }
  * `fix` is the one-line remedy shown with the finding.
  */
 const RULES = [
@@ -151,6 +170,7 @@ const RULES = [
     applies: (kind, rel) =>
       !['repository', 'queries'].includes(kind) &&
       !/(^|\/)shared\/(db|job-lock\.utils)\.ts$/.test(rel) &&
+      !/(^|\/)infra\/[\w-]+\.ts$/.test(rel) && // health checks (SELECT 1) of the app's clients
       !/\/(scripts|seeds?)\//.test(rel),
     check(src) {
       const out = [];
@@ -261,11 +281,11 @@ const RULES = [
   {
     id: 'db-in-controller',
     level: 'error',
-    fix: 'Controllers and handlers call repository functions; only repositories import db() / katax.db(). Importing withTransaction / lockKey / SqlExecutor is fine.',
+    fix: 'Controllers and handlers call repository functions; only repositories import db() / getPool(). Importing withTransaction / lockKey / SqlExecutor is fine.',
     applies: (kind) => ['controller', 'handler'].includes(kind),
     check(src) {
       const out = [];
-      for (const m of src.matchAll(/katax\.db\(|\bdb\(\)\.query|getDb\(\)\.query/g)) out.push({ index: m.index, message: 'database access from a controller/handler' });
+      for (const m of src.matchAll(/katax\.db\(|\bdb\(\)\.query|getDb\(\)\.query|\bgetPool\(\)/g)) out.push({ index: m.index, message: 'database access from a controller/handler' });
       for (const m of src.matchAll(/import\s+([^;]*?)\s+from\s+['"][./]+(shared|database)\/(db|connection)(\.utils)?\.js['"]/g)) {
         const names = m[1].replace(/^type\s+/, '');
         const allowed = /^\{[\s\w,]*\}$/.test(names.trim()) && names.replace(/[{}\s]/g, '').split(',').filter(Boolean).every((n) => /^(type)?(withTransaction|lockKey|SqlExecutor|Tx)$/.test(n.replace(/^type/, '')));
@@ -363,12 +383,27 @@ const RULES = [
   {
     id: 'redis-maxlen-number',
     level: 'error',
-    fix: "Pass maxLen as a string ('20000' as unknown as number): RedisTransport forwards it as-is into a raw XADD call, which rejects a plain number — on every single log, not just when trimming kicks in (katax-service-manager 0.6.1; known-issues.md B13).",
+    fix: "Upgrade katax-service-manager (0.6.2+ coerces numbers), or pass maxLen as a string ('20000' as unknown as number): on <= 0.6.1 RedisTransport forwards it as-is into a raw XADD call, which rejects a plain number on every single log (known-issues.md B13).",
     applies: () => true,
-    check(src) {
+    check(src, ctx) {
+      // Only an issue on katax-service-manager <= 0.6.1 (unknown version: assume fixed).
+      if (!ctx?.ksm || versionAtLeast(ctx.ksm, [0, 6, 2])) return [];
       const out = [];
       for (const m of src.matchAll(/\bmaxLen\s*:\s*(\d+)\b/g)) out.push({ index: m.index, message: 'RedisTransport maxLen set as a number, not a string' });
       return out;
+    }
+  },
+  {
+    id: 'deprecated-katax-api',
+    level: 'warn',
+    fix: "Deprecated in katax-service-manager 0.7 (removed in 1.0, not before 2027-03-08): create the client in src/infra/* (katax add infra postgres|redis|cron|socket) and register it with katax.register(); use katax.bridge({ redis, socket, ... }) / katax.heartbeat({ ..., redis, socket }). Skill katax-service-manager -> 'Migrating an API'.",
+    applies: () => true,
+    check(src, ctx) {
+      if (!ctx?.ksm || !versionAtLeast(ctx.ksm, [0, 7, 0])) return [];
+      const out = [];
+      const re = /katax\.(database|db|socket|ws|cron|cache)\(|katax\.cronService\b|katax\.bridge\(\s*['"`]|katax\.heartbeat\([^)]*?,\s*['"`]/g;
+      for (const m of src.matchAll(re)) out.push({ index: m.index, message: `deprecated katax API: ${m[0].replace(/\s+/g, ' ')}` });
+      return out.slice(0, 5);
     }
   },
   {
@@ -463,7 +498,7 @@ const RULES = [
   {
     id: 'cron-without-lock',
     level: 'warn',
-    fix: 'Wrap the task in runExclusive(name, fn) (skill katax-ecosystem: assets/templates/shared/job-lock.utils.ts) so two instances never run it at once.',
+    fix: 'Move it to schedule() from src/infra/cron.ts (katax-cli 1.8; Redis lock per run), or wrap the task in runExclusive(name, fn) (assets/templates/shared/job-lock.utils.ts) so two instances never run it at once.',
     applies: () => true,
     check(src) {
       if (!/katax\.cron\(/.test(src) || /runExclusive|pg_try_advisory_lock/.test(src)) return [];
@@ -568,6 +603,14 @@ function projectChecks(root) {
   if (core && /^\^?1\.(?:[0-5]\.|6\.[0-6]\b)/.test(core)) {
     add('katax-core-version', 'warn', 'package.json', `katax-core ${core}`, 'Use ^1.6.7: up to 1.6.6, an asyncRefine chained before .transform()/.refine() never runs (permission checks in validators are silently skipped), and up to 1.6.5 .nullish() fields are marked required in toJsonSchema().');
   }
+  const ksm = ksmVersion(root);
+  if (ksm && !versionAtLeast(ksm, [0, 7, 0])) {
+    add('katax-service-manager-version', 'warn', 'package.json', `katax-service-manager ${deps['katax-service-manager']}`, "Use ^0.7.0: before it, katax-managed Redis/pg connections had no 'error' listener (a Redis restart kills the process), the log bridge blocked the shared Redis connection and shutdown closed databases before bridges and hooks. Then migrate to src/infra/* (katax add infra).");
+  }
+  const ecosystem = ['ecosystem.config.cjs', 'ecosystem.config.js'].map((f) => path.join(root, f)).find((f) => fs.existsSync(f));
+  if (ecosystem && !/kill_timeout/.test(fs.readFileSync(ecosystem, 'utf8'))) {
+    add('pm2-kill-timeout', 'warn', path.basename(ecosystem), 'no kill_timeout', "PM2's default kill_timeout is 1.6 s, then SIGKILL in the middle of katax's graceful shutdown: set kill_timeout: 12000 and katax.init({ shutdownTimeoutMs: 10_000 }).");
+  }
   const hasEslintConfig = fs.readdirSync(root).some((f) => /^(eslint\.config\.(js|mjs|cjs|ts)|\.eslintrc(\.(js|cjs|json|ya?ml))?)$/.test(f));
   if (!hasEslintConfig) {
     add('missing-eslint-config', 'warn', 'package.json', 'no ESLint config', 'Add eslint.config.js (typescript-eslint recommended) and a "lint" script, so the API can be linted like the rest.');
@@ -640,10 +683,11 @@ export function auditFile(file, root) {
   const lines = src.split('\n');
   const code = stripComments(src);
   const fileIgnores = new Set([...src.matchAll(/katax-audit-ignore-file\s+([\w-]+)/g)].map((m) => m[1]));
+  const ctx = { ksm: ksmVersion(root) };
   const findings = [];
   for (const rule of RULES) {
     if (!rule.applies(kind, rel)) continue;
-    for (const hit of rule.check(code)) {
+    for (const hit of rule.check(code, ctx)) {
       const line = lineOf(code, hit.index);
       if (ignored(lines, line, rule.id, fileIgnores)) continue;
       findings.push({ rule: rule.id, level: rule.level, file: rel, line, message: hit.message, fix: rule.fix });

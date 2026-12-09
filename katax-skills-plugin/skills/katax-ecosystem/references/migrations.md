@@ -101,7 +101,7 @@ DROP FUNCTION IF EXISTS public.legacy_fn();
 The runner does all its work on one dedicated connection. Two ways to call it; pick one per project.
 
 **A. In katax's `afterInit` hook (recommended, with a migration user).** `afterInit` runs at the end of
-`katax.init()`, before `katax.database()`, so the runner opens its own `pg.Client` from env and closes it at the
+`katax.init()`, before `connectPostgres()`, so the runner opens its own `pg.Client` from env and closes it at the
 end. Nothing (pool, Redis, sockets, HTTP) starts until the schema is current, and every entry point that calls
 `katax.init()` (the API, a pipeline or script bootstrap) migrates through the same hook.
 
@@ -116,7 +116,7 @@ await katax.init({
     }
   }
 });
-await katax.database({ name: 'main', /* app user: DML only */ });
+await connectPostgres(); // app user: DML only
 ```
 
 Env: `DB_HOST`, `DB_PORT`, `DB_NAME`, and `DB_MIGRATIONS_USER` / `DB_MIGRATIONS_PASSWORD` (the owner of the
@@ -124,17 +124,17 @@ tables, allowed to run DDL). Without them it falls back to `DB_USER` / `DB_PASSW
 gets `SELECT/INSERT/UPDATE/DELETE` and can't `DROP` or `ALTER` anything; only the migration user can. Grant the app
 user its rights in the migration that creates each table (or with `ALTER DEFAULT PRIVILEGES` once).
 
-**B. Right after `katax.database({ name: 'main' })`.** Simpler (one set of credentials); the runner borrows a client
-from katax's pool. Use it when there is no separate migration user.
+**B. Right after `connectPostgres()`.** Simpler (one set of credentials); the runner borrows a client from the
+app's pool (`src/infra/postgres.ts`). Use it when there is no separate migration user.
 
 ```ts
-await katax.database({ name: 'main', type: 'postgresql', connection: { /* ... */ } });
+await connectPostgres();
 if (katax.env('RUN_MIGRATIONS_ON_START', 'true') !== 'false') await runMigrations();
-// then Redis users, sockets, app.listen
+// then Redis, jobs, listen()
 ```
 
-The runner chooses by itself: its own `pg.Client` when `DB_MIGRATIONS_USER` is set or katax has no `main` database
-yet; the pool otherwise. Both were run against PostgreSQL 16 (fresh, re-run, the two modes at once on one
+The runner chooses by itself: its own `pg.Client` when `DB_MIGRATIONS_USER` is set or `connectPostgres()` hasn't
+run yet (`getPool()` throws); the pool otherwise. Both were run against PostgreSQL 16 (fresh, re-run, the two modes at once on one
 database, a failing file, a separate owner user).
 
 - A failure throws and the process exits: PM2 / the deploy shows it, and the old version keeps serving during a

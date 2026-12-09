@@ -1,28 +1,23 @@
 import { katax } from 'katax-service-manager';
-import type { IRedisDatabase } from 'katax-service-manager';
 import { MemoryStore } from 'express-rate-limit';
 import type { IncrementResponse, Options, Store } from 'express-rate-limit';
+import { getRedis, type RedisClient } from '../infra/redis.js';
 
 /**
  * express-rate-limit store backed by Redis, with an in-process fallback.
  *
  * Why Redis: counters survive `pm2 reload` (every deploy) and are shared by
- * every instance. Why its own connection (`ratelimit`): the log/dashboard
- * connection runs blocking stream reads and XADDs; every request would wait
- * behind them. Register it in index.ts:
- *
- *   await katax.database({ name: RATE_LIMIT_REDIS_NAME, type: 'redis', required: false,
- *     connection: { host: katax.env('REDIS_HOST', 'localhost'), port: katax.env('REDIS_PORT', 6379),
- *                   password: katax.env('REDIS_PASSWORD'), db: katax.env('REDIS_RATELIMIT_DB', 6) } });
+ * every instance. It uses the app's client from src/infra/redis.ts
+ * (`katax add infra redis`): the log bridge reads on its own duplicate
+ * connection, so nothing blocking runs on this one.
  *
  * If Redis is not configured, not connected, or slower than 250 ms, the
  * limiter counts in memory instead of failing or hanging the request, and
  * says so in the log at most once a minute.
  *
- * It touches Redis only on the first request (not at construction), so the
- * limiters can be created at import time, before katax.init() has run.
+ * It resolves the client only on the first request (not at construction), so
+ * the limiters can be created at import time, before connectRedis() has run.
  */
-export const RATE_LIMIT_REDIS_NAME = 'ratelimit';
 const REDIS_TIMEOUT_MS = 250;
 
 // INCR and set the window on the first hit, atomically (never INCR then EXPIRE in two calls).
@@ -36,8 +31,6 @@ end
 return { hits, ttl }
 `;
 
-let rawClient: { isReady?: boolean } | null | undefined;
-let rawClientLoading = false;
 let lastFallbackWarn = 0;
 
 function warnFallback(err: unknown): void {
@@ -51,24 +44,16 @@ function warnFallback(err: unknown): void {
   }
 }
 
-function rateLimitRedis(): IRedisDatabase | null {
-  let redis: IRedisDatabase;
+function rateLimitRedis(): RedisClient | null {
+  let redis: RedisClient;
   try {
-    redis = katax.db(RATE_LIMIT_REDIS_NAME) as unknown as IRedisDatabase;
+    redis = getRedis();
   } catch {
-    return null; // not configured, or failed to connect at startup
+    return null; // no Redis in this API, or connectRedis() hasn't run
   }
-  // Resolve the node-redis client once to read `isReady`: while it reconnects,
-  // commands would wait in the offline queue until the timeout on every request.
-  if (rawClient === undefined && !rawClientLoading) {
-    rawClientLoading = true;
-    redis
-      .getClient()
-      .then((client) => (rawClient = client as { isReady?: boolean }))
-      .catch(() => (rawClient = null))
-      .finally(() => (rawClientLoading = false));
-  }
-  if (rawClient && rawClient.isReady === false) {
+  // While it reconnects, commands would wait in the offline queue until the
+  // timeout on every request: count in memory instead.
+  if (!redis.isReady) {
     warnFallback(new Error('Redis client not connected'));
     return null;
   }
@@ -104,9 +89,8 @@ export class RedisFallbackStore implements Store {
     const redis = rateLimitRedis();
     if (redis) {
       try {
-        // node-redis sendCommand only accepts strings.
         const reply = (await withTimeout(
-          redis.redis('EVAL', INCREMENT_SCRIPT, '1', this.prefix + key, String(this.windowMs))
+          redis.eval(INCREMENT_SCRIPT, { keys: [this.prefix + key], arguments: [String(this.windowMs)] })
         )) as [number, number];
         return { totalHits: Number(reply[0]), resetTime: new Date(Date.now() + Number(reply[1])) };
       } catch (err) {
@@ -120,7 +104,7 @@ export class RedisFallbackStore implements Store {
     const redis = rateLimitRedis();
     if (redis) {
       try {
-        await withTimeout(redis.redis('DECR', this.prefix + key));
+        await withTimeout(redis.decr(this.prefix + key));
         return;
       } catch (err) {
         warnFallback(err);
@@ -131,7 +115,7 @@ export class RedisFallbackStore implements Store {
 
   async resetKey(key: string): Promise<void> {
     const redis = rateLimitRedis();
-    if (redis) await withTimeout(redis.redis('DEL', this.prefix + key)).catch(() => undefined);
+    if (redis) await withTimeout(redis.del(this.prefix + key)).catch(() => undefined);
     await this.memory.resetKey(key);
   }
 }

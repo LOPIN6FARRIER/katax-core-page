@@ -5,7 +5,7 @@ packaged for Claude.
 
 - **Skills**: `katax-ecosystem` (the standard: layers, null handling, repositories and transactions, race
   conditions, errors, sessions, security, Redis rate limiting, cron, plus copy-ready templates and the audit
-  script and the migration runner), `katax-cli` (1.7.1), `katax-core`, `katax-service-manager`,
+  script and the migration runner), `katax-cli` (1.8.0), `katax-core`, `katax-service-manager` (0.7.0),
   `katax-mcp-server`, and `test-strategy` (framework-agnostic: investigates the project's runner, asks how far to
   go, writes only tests of value or prunes an existing suite; works in any project, katax or not), and
   `katax-security-audit` (security audit with verified findings; see below), and `scope-interview` (any project:

@@ -3,9 +3,9 @@ import { readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
-import type { PoolClient } from 'pg';
 import { katax } from 'katax-service-manager';
-import { db, type SqlExecutor } from './db.js';
+import { type SqlExecutor } from './db.js';
+import { getPool } from '../infra/postgres.js';
 import {
   advisoryUnlock,
   backfillChecksum,
@@ -31,14 +31,14 @@ import {
  * Everything runs on ONE dedicated connection (the advisory lock is per
  * connection; each migration is BEGIN/COMMIT on it). Where it comes from:
  *
- * - DB_MIGRATIONS_USER set, or katax's `main` database not registered yet: its
+ * - DB_MIGRATIONS_USER set, or the pool (src/infra/postgres.ts) not connected yet: its
  *   own `pg.Client` (DB_HOST/DB_PORT/DB_NAME, user DB_MIGRATIONS_USER ||
  *   DB_USER, password DB_MIGRATIONS_PASSWORD || DB_PASSWORD), closed at the
  *   end. This is what makes it usable from katax's `afterInit` hook, which
- *   runs at the end of katax.init(), before katax.database() exists, and lets
+ *   runs at the end of katax.init(), before connectPostgres() ran, and lets
  *   migrations use the table owner while the app user only gets DML.
- * - Otherwise: a client borrowed from katax's `main` pool (call it right after
- *   katax.database({ name: 'main' }) and before the HTTP server starts).
+ * - Otherwise: a client borrowed from the app's pool (call it right after
+ *   connectPostgres() and before the HTTP server starts).
  *
  * Existing database whose first migrations were applied by hand: set
  * MIGRATIONS_BASELINE_THROUGH=<file name>. On the first run (empty
@@ -74,7 +74,7 @@ export interface MigrationReport {
 
 function numberOf(name: string): number {
   const match = MIGRATION_FILE_RE.exec(name);
-  return match ? parseInt(match[1], 10) : Number.NaN;
+  return match?.[1] ? parseInt(match[1], 10) : Number.NaN;
 }
 
 /** Migration files only, ordered by number, then name. */
@@ -120,19 +120,19 @@ function executorOf(client: { query: (sql: string, params?: unknown[]) => Promis
   return { query: async <R>(sql: string, params?: unknown[]) => (await client.query(sql, params)).rows as R };
 }
 
-function kataxMainAvailable(): boolean {
+function poolAvailable(): boolean {
   try {
-    db();
+    getPool();
     return true;
   } catch {
     return false;
   }
 }
 
-/** Own pg.Client when a migration user is configured or katax has no `main` yet; else a pooled client. */
+/** Own pg.Client when a migration user is configured or connectPostgres() hasn't run; else a pooled client. */
 async function openConnection(): Promise<MigrationConnection> {
   const env = process.env;
-  if (env.DB_MIGRATIONS_USER || !kataxMainAvailable()) {
+  if (env.DB_MIGRATIONS_USER || !poolAvailable()) {
     const host = env.DB_HOST;
     const database = env.DB_NAME;
     const user = env.DB_MIGRATIONS_USER || env.DB_USER;
@@ -149,7 +149,7 @@ async function openConnection(): Promise<MigrationConnection> {
     await client.connect();
     return { exec: executorOf(client), close: () => client.end() };
   }
-  const client = (await db().getClient()) as PoolClient;
+  const client = await getPool().connect();
   return {
     exec: executorOf(client),
     close: async () => {
