@@ -1,6 +1,6 @@
 ---
 name: katax-security-audit
-description: Security audit of a katax (Express + katax-core) API with evidence-backed, independently verified findings - deterministic endpoint inventory, read-only hunters per resource, a fresh verifier that tries to disprove each candidate, validated findings.json and report. Scoped by git diff, resource or full codebase, and incremental across runs to keep token use low. Use when the user asks for a security audit, security review, pentest-style review or vulnerability hunt of a katax API, or runs /katax-skills:katax-security-audit.
+description: Security audit of a katax (Express + katax-core) API with evidence-backed, independently verified findings - deterministic endpoint inventory, hunting inline for small scopes and with read-only hunters per resource for large ones, a fresh verifier that tries to disprove each candidate, validated findings.json and report. Scoped by git diff, resource or full codebase, and incremental across runs to keep token use low. Use when the user asks for a security audit, security review, pentest-style review or vulnerability hunt of a katax API, or runs /katax-skills:katax-security-audit.
 argument-hint: '[diff <git-ref> | resource <name,...> | full] [path]'
 ---
 
@@ -19,9 +19,13 @@ Scripts (Node, no dependencies), in `scripts/` next to this file:
 References: `references/checklist.md` (what to check per class), `references/records.md` (run folder, units,
 hunter output, findings, severities).
 
-Agents (this plugin): `katax-skills:katax-security-hunter` (read-only, one per group) and
-`katax-skills:katax-security-verifier` (read-only, fresh per candidate). You are the orchestrator: run this in the
-main conversation, not inside another subagent (subagents can't start subagents).
+Agents (this plugin): `katax-skills:katax-security-hunter` (read-only, one per group, only when the scope is large)
+and `katax-skills:katax-security-verifier` (read-only, fresh, for candidates). You are the orchestrator: run this in
+the main conversation, not inside another subagent (subagents can't start subagents).
+
+Delegate only where it pays. A hunter re-reads `architecture.md` and the shared helpers on its own, so for a few
+units it costs more than doing the work here and finds nothing extra. A verifier is different: its value is that it
+didn't find the candidate, so it is used whenever a finding could be `confirmed`.
 
 ## 0. Scope and budget (ask once, then go)
 
@@ -59,24 +63,31 @@ middleware, the session / token helpers, and the membership model (the table or 
 Content: token types and what each can do, roles and tenant model, public surfaces, storage and external calls,
 known invariants (from the project's CLAUDE.md / README if present). Hunters get this instead of re-reading it.
 
-## 2. Hunt (one hunter per group, in parallel)
+## 2. Hunt (yourself for small scopes, hunters for large ones)
 
-For each group with units still `planned`, start `katax-skills:katax-security-hunter` with:
+Count the groups and units still `planned` in the ledger.
+
+**Small** (at most 2 groups and at most 12 units: most `diff` runs and a single `resource`): hunt them yourself,
+in this conversation. Same rules as the hunter agent (`<plugin>/agents/katax-security-hunter.md`): `references/checklist.md`,
+only the unit files plus what they call, a check per required class with file:line evidence, no severity. Write
+`$RUN/hunt-<group>.json` in the same `records.md` format so the scripts below work unchanged.
+
+**Large** (anything bigger, `full` runs): for each group with units still `planned`, start `katax-skills:katax-security-hunter` with:
 - the path, the run folder, the group id, and its units copied from the ledger (only that group's JSON);
 - `architecture.md`, `references/checklist.md`, and the line "static rules already covered: see static-audit.txt";
 - the output file: `$RUN/hunt-<group>.json` in the `records.md` hunter format.
 
-Run up to 6 hunters at a time. Merge each hunter's `units` into the ledger (status, checks, skipReason), then:
+Run up to 6 hunters at a time; if you can see elapsed time, keep that many running until the groups run out. Merge each hunter's `units` into the ledger (status, checks, skipReason), then:
 
 ```bash
 node <this skill>/scripts/katax-findings.mjs ledger "$RUN/ledger.json"
 node <this skill>/scripts/katax-findings.mjs gaps "$RUN/ledger.json"
 ```
 
-`gaps` is the coverage critic: units missing a required class. Send only those units back to a hunter, once,
+`gaps` is the coverage critic: units missing a required class. Cover only those units again (yourself or one hunter, as in the first pass), once,
 with the missing classes named. Whatever is still uncovered gets `skipped` with a reason and appears in the report.
 
-## 3. Verify (fresh verifier per candidate)
+## 3. Verify (fresh verifier, batched)
 
 Collect candidates from all hunter files; merge duplicates by fingerprint (same root cause in several units = one
 candidate listing every unit). For each unique candidate start a new `katax-skills:katax-security-verifier` with:
@@ -85,8 +96,9 @@ Its job is to disprove it. Verdicts: `survived` → `confirmed` (the verifier as
 `rejected` or `hardening` (another layer blocks it but this one is worth adding), `inconclusive` →
 `needs_validation` with the open question.
 
-Several low-impact candidates of the same group (rate limits, info leaks) may share one verifier, at most 3 per
-verifier. Anything that could be `critical` or `high` gets its own.
+No candidates: skip this step. Several low-impact candidates of the same group (rate limits, info leaks) share one
+verifier, at most 3 per verifier. Anything that could be `critical` or `high` gets its own. Start the verifiers
+in parallel; each one runs once (no second round for `inconclusive`: that is what `needs_validation` is for).
 
 ## 4. Record
 
@@ -100,8 +112,10 @@ Fix every problem it lists (missing fields, unknown units, lines that don't exis
 
 ## 5. Second look at what matters
 
-For each `confirmed` finding rated `critical` or `high`, one more fresh verifier checks the final record against
-the code (location, attack, fix). If it disagrees, re-verify and update the record; re-run the validator.
+For each `confirmed` finding rated `critical` or `high`, re-read the cited lines yourself and check the final record
+against them (location, attack, fix). Start one more fresh verifier only if the record no longer matches what the
+verifier saw (you changed the location, the attack or the fix while writing it up); update the record and re-run
+the validator. At most one re-verification per finding.
 
 ## 6. Report
 
@@ -119,6 +133,7 @@ run folder. Don't paste the report. Offer next steps, without doing them unasked
 ## Keeping token use down
 
 - Scripts do inventory, coverage critic, validation and reporting; agents only judge code.
+- Small scopes are hunted here, without hunters; hunters only for large scopes.
 - Default to `diff`; `full` runs are incremental (`carry`).
 - Hunters read only the files listed in their units plus what those call (repository, shared helper), never the
   whole repo, and stop at the first proof per check; no repo-wide sweeps.
