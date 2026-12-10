@@ -32,8 +32,9 @@ node <plugin>/skills/katax-ecosystem/scripts/katax-audit.mjs .
 
 `/katax-skills:katax-security-audit diff main` (or `resource workspace`, or `full`). Scripts build the endpoint
 inventory (`katax-routes.mjs`), find coverage gaps and validate and report the findings (`katax-findings.mjs`);
-agents only judge code: one read-only hunter per group of endpoints and MCP tools, and a fresh verifier that tries
-to disprove each candidate. Results go to `~/.katax-audit/<repo>/run-N/` (never inside the repository). Unchanged
+agents only judge code: small scopes (a typical diff, one resource) are hunted in the main conversation, large
+ones get one read-only hunter per group of endpoints and MCP tools, and a fresh verifier tries to disprove the
+candidates. Results go to `~/.katax-audit/<repo>/run-N/` (never inside the repository). Unchanged
 units are carried over to the next run. The inventory alone is useful too:
 
 ```bash

@@ -1,5 +1,16 @@
 # Changelog - katax-skills
 
+## 1.6.1 - 2026-12-10
+
+### Changed
+- `katax-security-audit` delegates by size instead of always: scopes of at most 2 groups and 12 units (most `diff`
+  runs, a single `resource`) are hunted in the main conversation with the same checklist and hunt-file format;
+  hunters only for larger scopes. Following Anthropic's guidance against mandatory delegation to fixed-role
+  sub-agents (it duplicated lookups and raised cost without better results).
+- Verification stays with fresh verifiers (independent check of finished work), started in parallel, one round each.
+  The "second look" at critical/high findings is now done by the orchestrator against the cited lines; a new
+  verifier only if the record changed after verification, at most once per finding.
+
 ## 1.6.0 - 2026-12-08
 
 For katax-service-manager 0.7.0 and katax-cli 1.8.0: the app creates its own clients in `src/infra/*` and
