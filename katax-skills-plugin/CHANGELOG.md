@@ -1,5 +1,19 @@
 # Changelog - katax-skills
 
+## 1.7.0 - 2026-12-31
+
+### Added
+- `claude-workspace` skill: set up, review or clean up a Claude Code workspace in any project. Decides where each
+  instruction belongs (CLAUDE.md, path-scoped rule, skill, subagent, hook, permission rule, MCP), how to write rules
+  that stick, and how to run headless/CI and review unattended work. References: `claude-md.md`,
+  `skills-and-agents.md`, `hooks-and-permissions.md`. Script `audit-claude-config.mjs`: inventory with context cost
+  and lint (imports, skill descriptions and size, unlinked references, subagent allowlists, literal secrets, missing
+  hook scripts).
+- `ai-engineering` skill: best practices for anything that consumes an LLM, not only code: prompting, tools and MCP
+  servers, agents and workflows (agentic loop, enforcement points, subagents), structured output with validation and
+  retry, context and reliability (exact facts, escalation, provenance, prompt injection), RAG and evals. Model IDs
+  and SDK syntax are left to `claude-api`, katax MCP implementation to `katax-mcp-server`.
+
 ## 1.6.1 - 2026-12-10
 
 ### Changed
