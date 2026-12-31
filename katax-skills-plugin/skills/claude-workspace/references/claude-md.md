@@ -58,30 +58,34 @@ paths:
 
 ## What a good CLAUDE.md contains
 
-Keep it to facts Claude needs in every session:
+One line on what the repo is for, then mostly what Claude **can't discover by reading the code**: gotchas, exact
+commands, conventions with their reason, and pointers to skills.
 
 ```markdown
-# Project
-Express + TypeScript API, Postgres via `shared/db.ts`, Redis via `shared/redis.ts`.
+Billing API for the storefront (Express + TypeScript).
 
-## Commands
-- `pnpm dev` / `pnpm test` / `pnpm typecheck`; run test + typecheck before saying a task is done.
-
-## Conventions
-- SQL lives only in `*.repository.ts`. Controllers never import `pg`.
-- Errors: throw `AppError(code, status)`; never send `err.message` to the client.
-
-## Never
-- Never edit `migrations/` files that are already applied: add a new migration.
+- Tests: `pnpm test:unit` for one package, `pnpm check` before saying a task is done (it runs lint, types, tests).
+- SQL lives only in `*.repository.ts`, because the audit hook blocks it elsewhere.
+- Types for API payloads live in `src/types/api.ts` and nowhere else.
+- `legacy-ledger` is called indirectly through the `LEDGER_URL` webhook; grep won't find the caller.
+- Migrations already applied are immutable: add a new one. The release procedure is the `release` skill.
+- Match the surrounding code's comment density, naming and idiom.
 ```
 
-Before adding a line, ask: is this needed in *every* session? Would Claude get it wrong without it? Is it still
-true? If not, move it to a rule or skill, or delete it.
+Leave out: folder trees and code descriptions (Claude reads the code, and descriptions go stale), "think hard" or
+"be thorough" (use effort), step-by-step procedures (skills), fixes for mistakes from months ago, anything a linter,
+formatter or hook already enforces, and capitalized boosters.
 
-## When rules are ignored
+Before adding a line, ask: would Claude get this wrong without it? Is it needed in *every* session? Is it still
+true with the current model? If not, move it to a rule or skill, or delete it.
+
+## When rules are ignored, or over-applied
 
 1. Too many rules: adherence drops as the file grows. Cut.
-2. Vague rule: rewrite it as specific, checkable, with the replacement named.
-3. Contradiction somewhere else (nested CLAUDE.md, a rule, a skill): run `/doctor prompt-audit`.
-4. It must never be broken: move it to a hook or `permissions.deny`.
-5. Lost after compaction: stated boundaries can be dropped; durable ones belong in files, not chat.
+2. Vague rule: rewrite it as specific and checkable, with the replacement named and the reason.
+3. Over-applied rule (Claude does it everywhere, even where it doesn't fit): remove the caps and "always", say
+   when it applies and why, or replace it with a judgment cue.
+4. Contradiction somewhere else (nested CLAUDE.md, a rule, a skill, the system prompt): run `/doctor prompt-audit`.
+5. Written for an older model: rerun `/doctor prompt-audit` after every model change and drop workarounds.
+6. It must never be broken: move it to a hook, a deny rule or CI.
+7. Lost after compaction: boundaries said in chat can be dropped; durable ones belong in files.

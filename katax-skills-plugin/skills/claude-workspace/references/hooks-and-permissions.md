@@ -40,7 +40,10 @@ Types: `command`, `http`, `mcp_tool`, `prompt` (single model decision), `agent` 
 | :- | :- |
 | 0 | success; stdout parsed as JSON if it is one object |
 | 2 | blocking error: stderr is the reason. PreToolUse blocks the call; Stop keeps Claude working; UserPromptSubmit blocks the prompt; PostToolUse can't undo (tool already ran) but shows stderr to Claude |
-| other | non-blocking error; the action proceeds unless the hook sets `"onFailure": "block"` |
+| other | non-blocking error; the action proceeds unless the hook sets `"onFailure": "block"`. A Stop hook that exits 1 (what most test runners return) is treated as broken, and Claude finishes: wrap the check and exit 2 |
+
+Commands, HTTP and MCP hooks time out after 10 minutes by default; set `timeout` (seconds) or move slow checks to CI.
+Hooks run outside the sandbox. The full Stop-hook gate is in `verification-and-review.md`.
 
 PreToolUse JSON:
 
@@ -84,9 +87,10 @@ PreToolUse JSON:
 | `dontAsk` | anything that would prompt is denied; pre-approved tools run | unattended jobs, CI, overnight |
 | `bypassPermissions` | almost no checks | isolated containers/VMs only, non-root |
 
-Auto mode blocks things like force push, `git reset --hard`, prod deploys and migrations, `curl | bash`, sending
-secrets out, destroying files. It judges **intent, not correctness**: a broken auth change isn't dangerous, so it
-passes. Pair it with a test hook. It pauses after 3 blocks in a row or 20 in total.
+Auto mode is the default for interactive work. It blocks things like force push, `git reset --hard`, prod deploys
+and migrations, `curl | bash`, sending secrets out, destroying files. It judges **intent, not correctness**: a
+broken auth change isn't dangerous, so it passes. Pair it with a test hook. It pauses after 3 blocks in a row or 20
+in total. Tuning (`autoMode` settings, stale allow rules), deny rules and the sandbox are in `long-runs-and-cost.md`.
 
 Permission rules in settings (`permissions.allow` / `deny` / `ask`, `defaultMode`):
 

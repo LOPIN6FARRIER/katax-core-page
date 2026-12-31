@@ -6,10 +6,13 @@ Don't ask for "JSON please" in prose and `JSON.parse` the result. Use one of:
 
 - **Structured outputs**: the API constrains the final response to a JSON Schema. Best when a pipeline consumes the
   response directly.
-- **Strict tool use**: define a tool whose input schema is the output you want, force it with
-  `tool_choice: {"type": "tool", "name": "record_result"}`, and read the tool input.
+- **Strict tool use**: a tool whose input schema is the output you want, with `strict: true`; tell the model to call
+  it. Forcing it with `tool_choice` works on some models and is rejected by newer ones, so prefer `auto` plus a
+  clear instruction, or structured outputs.
 
-Exact parameter names change between API versions: check the `claude-api` skill.
+Before parsing, check `stop_reason`: a schema-enforcement failure, `max_tokens` or a refusal means the output may be
+incomplete; resubmit or handle it. Parse content blocks by `type` (a thinking block may come first). Exact parameter
+names change between API versions: check the `claude-api` skill.
 
 ## Design the schema so the model can be honest
 
@@ -37,8 +40,9 @@ A schema guarantees the **shape**. It does not make the values true. Design it s
 - **`required` only for what is always there**: a required field gets invented when the source lacks it (or make
   it required *and* nullable).
 - Ask for **evidence** (a quote) for key fields; it reduces invention and makes review fast.
-- Explicit criteria per label beat label names alone: "`urgent`: the customer can't use the product now".
-- Few-shot examples for the hard cases, especially the ambiguous ones.
+- Explicit criteria per label beat label names alone: "`urgent`: the customer can't use the product now". Put
+  them in the field `description`, where the model reads them at the moment it fills the field.
+- Examples only for genuinely hard or ambiguous cases, and test that they help: models copy examples.
 
 ## Validate values in code, retry with details
 

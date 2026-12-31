@@ -2,86 +2,96 @@
 
 ## Workflow
 
-1. Set the goal and success criteria.
+1. Set the goal and how success is checked.
 2. Build a small eval set (see `evals.md`).
 3. Write the first prompt.
 4. Run the eval and read the failures.
-5. Apply one technique aimed at the failure you saw.
-6. Re-run. Keep the change only if the score improves.
+5. Change one thing aimed at the root cause of the failures you saw.
+6. Re-run. Keep the change only if the score improves on held-out cases.
 
-Change one thing at a time; otherwise you can't tell what helped.
+## What changed with current models
+
+| Older advice | Current advice |
+| :- | :- |
+| Rules for every edge case | A judgment cue plus the context to apply it |
+| Many examples of the behavior | An expressive interface (enums, typed params, schemas); examples only for format |
+| Put everything up front | Progressive disclosure: load context when it's needed |
+| IMPORTANT / MUST / CRITICAL | Plain sentences; emphasis makes the model over-apply the rule |
+| "Think step by step", `<thinking>` scaffolds | Effort / thinking settings; asking for written-out reasoning can be refused |
+| "Double-check your work" rituals | One completion check on the final output, or a real test |
+| Step-by-step method | Outcome, reasons, completion criteria; method left open |
+| Repeat tool guidance in the system prompt | Put tool guidance in the tool description |
+| Markdown spec | Rich references: code, tests, HTML mockups, rubrics |
+
+When migrating to a new model, remove workarounds written for the old one and re-run the eval (a prompt audit
+finds them).
 
 ## Anatomy of a good prompt
 
 ```xml
-You are reviewing customer support tickets for an e-commerce store.   ← role + task in one line
+Triage incoming support emails for the store's support team. The goal is that every email reaches the
+right queue within a minute, and nothing that needs a human is auto-answered.   ← task, goal, why
 
 <context>
-Tickets come from email. Policies are in <policies>. Refunds over $500 need a human.  ← what it can't guess
+Queues: billing, technical, sales, other. Refunds over $500 need a human because finance must sign them off.
 </context>
 
-<policies>...</policies>
+<policies>...</policies>                                                          ← what it can't guess
 
-<instructions>                                                          ← steps, specific and checkable
-1. Classify the ticket as one of: refund, shipping, account, other, unclear.
-2. Extract the order ID if present (format ORD-12345); otherwise null.
-3. If the category is refund and the amount is over $500, set needs_human to true.
-</instructions>
+Done means: exactly one queue per email, the order ID extracted when present, and needs_human set
+when a policy requires it. When the email is ambiguous, use "other" and say why in one sentence.  ← completion criteria
 
-<examples>                                                              ← 2 to 5 varied, including an edge case
-<example><ticket>...</ticket><output>{...}</output></example>
-</examples>
-
-<ticket>{{TICKET}}</ticket>                                             ← data last, clearly delimited
-
-Return only the JSON described above.                                   ← output format
+<email>{{EMAIL}}</email>                                                          ← data last, delimited
 ```
 
-## Techniques and when they help
-
-| Symptom | Fix |
-| :- | :- |
-| Generic answer | Add context: who the audience is, what it's for, constraints |
-| Wrong length or format | State it explicitly, or show one example |
-| Ignores part of the instructions | Number the steps; move the key rule closer to the end; remove contradictory rules |
-| Confident but wrong | Allow "I don't know"; ask for quotes from the source before the answer; ask for a confidence level |
-| Inconsistent across runs | Lower temperature; add examples; use a schema |
-| Wrong tone | Describe the tone in plain words, with an example sentence |
-| Mixes data with instructions | Wrap data in XML tags; say that content inside the tags is data |
-| Hard reasoning fails | Ask it to think step by step in `<thinking>` before `<answer>`, or enable thinking |
-| One prompt does too much | Split into a chain: each call does one job, with a check between steps |
+With a strict output schema (an enum for the queue, a nullable `order_id`), most of the rules above live in the
+schema instead of the prose.
 
 ## Principles
 
-- **Clear**: simple words, explicit about what you want. **Direct**: imperative verbs, not questions.
-- **Specific**: list the qualities the output must have and the steps to follow.
-- **Positive instructions**: "write in flowing paragraphs" works better than "don't use bullet points".
-- **Explain the reason** for unusual rules: "no ellipses, because a text-to-speech engine reads this". The model
-  generalizes from the reason.
-- **Examples are strong**: they get copied. Make them varied so the model doesn't copy one surface pattern; wrap
-  them in `<example>` tags.
-- **Long context**: documents at the top, query at the bottom; give each document a source/title tag; ask for
-  relevant quotes first.
-- **Prefill / start of answer** (where supported): starting the assistant turn with `{` or a tag forces the format.
-  On APIs with structured output, prefer the schema.
-- **Don't over-emphasize.** Modern models follow instructions closely; ALL CAPS and "CRITICAL" on everything leads
-  to overreacting. Save emphasis for the one rule that matters.
-- **Be explicit about action vs. advice**: "change the function" vs. "suggest changes". Models do what's asked.
+- **Clear and direct**: lead with the task; imperative verbs; say explicitly what you want.
+- **Say why** for anything non-obvious: "no ellipses, because a text-to-speech engine reads this". The model
+  generalizes from the reason, and knows where the rule doesn't apply.
+- **Outcome and score, not method**: "make it faster; keep a change only if it's clearly faster and every test
+  passes; show times before and after" lets the model find a better approach than the one you'd script.
+- **State constraints that change the result**: offline single file, 60 fps on a laptop, no outside libraries,
+  time budget ("aim for about 60 minutes"), whether to finish fast or use the resources available.
+- **Autonomous tasks**: say that nobody will answer questions, and when it should stop anyway (before anything
+  destructive, when blocked for a reason it can't explain).
+- **Attach, don't describe**: give the screenshot, sketch, PDF or spreadsheet instead of retyping it.
+- **Ask for the problems too**: "also tell me what in these documents doesn't match up", "at the end, list what's
+  still weak or what you couldn't check", "mark anything you couldn't confirm and where you looked".
+- **Specific negative lists for taste**: "avoid a generic look" swaps one default for another; name the patterns
+  to avoid (cream backgrounds, numbered section labels, pill buttons), and add the replacement if you dislike it.
+- **Structure long inputs**: documents in XML tags with their source, at the top; the question at the end.
+- **Positive instructions**: "write in flowing paragraphs" beats "don't use bullet points".
+- **Action vs. advice**: "change the function" vs. "suggest changes". Models do what's asked.
+- **Finished artifacts**: ask for the spreadsheet / file / page, not an outline of it.
 
 ## System prompt vs. user message
 
-- System: stable role, rules, format, tools policy. Cacheable.
-- User: the task-specific input and data.
-- Don't put per-request data in the system prompt; it breaks caching and mixes concerns.
+- System: stable role, product context, rules, output format. Cacheable: no timestamps or per-request values.
+- User: the task-specific input and data. Dynamic state (time, changed files, mode) goes in messages, not in the
+  system prompt.
 
 ## Prompt chaining
 
-Split a task into steps when one prompt keeps failing at some part: extract, then analyze, then write. Each step
-gets only the previous step's output, which you can validate in code (a gate) before continuing. You pay in latency
-and get accuracy and debuggability.
+Split a task into steps when one prompt keeps failing at a part of it: extract, then analyze, then write. Each step
+gets the previous output, which you validate in code before continuing.
+
+## Follow-ups and iteration
+
+- Expect a follow-up; the best results are often iterative.
+- Make it specific: "make every crop look good enough to eat", not "improve it". Protect what works: "keep the
+  facts and formulas as they are".
+- Change requests on existing work: say what changed, that everything else stays, and where to put the new version
+  so old and new can be compared.
+- For quality-critical output, have a fresh reviewer (a subagent or new session) critique it "like a picky expert",
+  then revise; cap it at two rounds. Use blind comparisons (new vs. old, random order) to pick a version.
+- In long chats where earlier answers are settled, say so, so the model doesn't keep reopening them (omit this for
+  analyses where a later step may expose an earlier mistake).
 
 ## Prompts for one-off work with an assistant
 
-The same rules apply in chat: set the stage (who you are, the goal, the context), define the task (write, analyze,
-build), give rules (style, format, an example). Treat the first answer as a draft: give specific feedback
-("shorter, and drop the intro"), and start a new conversation when the thread has drifted.
+Same rules in chat: who you are and the goal, the task, the constraints, the format. Treat the first answer as a
+draft; give specific feedback; start a new conversation when the thread has drifted.

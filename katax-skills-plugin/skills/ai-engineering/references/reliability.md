@@ -16,6 +16,11 @@ refund_requested: 89.90 USD
 
 - Update it in code when a tool confirms a fact; don't let the model rewrite it freely.
 - Trim tool outputs to the fields the task needs. Fifty raw fields bury the three that matter ("lost in the middle").
+- For research agents: "Keep each tool output small. Use narrow search terms and print only the few lines or the one
+  section you need; widen only if the first look misses. The reader sees only your final answer, so anything you
+  found and left out is lost to them."
+- Keep long task lists and progress in a file the agent re-reads, not only in the conversation: compaction can drop
+  old turns, the file persists.
 - Put the most important instructions and the question at the end of long contexts, documents at the top.
 
 ## Escalate for real reasons
@@ -48,7 +53,7 @@ start over.
 - Allow "I don't know" / null explicitly.
 - Ground answers in provided documents and ask for quotes before conclusions; reject claims without a quote.
 - Ask for citations (or use the API's citations feature) and verify that they exist in the source.
-- For factual tasks: low temperature, retrieval over memory.
+- For factual tasks: retrieval over memory, and low temperature where the model still accepts it.
 
 ## Prompt injection
 
@@ -57,9 +62,19 @@ start over.
 - Never let retrieved content trigger privileged tools without a gate; the real defense is permissions in code.
 - Don't put secrets in prompts; anything in context can leak in the output.
 
-## Cost and latency
+## Refusals and stop states
 
-- Cache stable prefixes (system, tools, long docs). Order: stable first, variable last.
-- Smaller model for routing/classification, bigger one for the hard step.
-- Stream to users; batch offline work.
-- Cap `max_tokens` to the real need; trim context; avoid re-sending unchanged large documents without caching.
+- A refusal can arrive as a normal response with `stop_reason: "refusal"` (and a category). Handle it explicitly:
+  don't parse it as an answer.
+- Asking a model to reproduce its internal reasoning in the output can be refused; ask for a short justification.
+
+## Verification of agent output
+
+- Checks the model can run itself: tests, builds, scored simulations, render-and-inspect loops ("render it, zoom
+  in, fix whatever looks worst").
+- At low effort a model may report work as done without running anything; instruct it to run a real check that
+  exercises the change, or say which check it couldn't run and why.
+- Humans review visual and aesthetic output; the model's review is a first pass.
+- Ask for the final list of gaps: what's still weak, what couldn't be confirmed.
+
+Cost and latency levers are in `caching-and-cost.md`.

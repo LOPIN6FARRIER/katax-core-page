@@ -1,8 +1,14 @@
 # RAG (retrieval-augmented generation)
 
 Split documents into chunks, find the chunks relevant to a query, and put them in the prompt. Use it when the
-knowledge is too large for the context, changes often, or must be cited. If the whole corpus fits comfortably in
-context (and caching makes it cheap), try that first: it's simpler and often better.
+knowledge is too large for the context, changes often, or must be cited. Two simpler options to try first:
+
+- The whole corpus fits comfortably in context (caching makes it cheap): just include it.
+- **Agentic search**: in an agent, a search tool (grep over files, a query tool, a docs-search subagent that returns
+  only the answer) often beats pre-retrieval. No index to keep in sync, it works across environments, and the
+  model decides what to look for. This is how coding agents find context.
+
+Use classic RAG for single-call apps, very large corpora, or when latency rules out several search turns.
 
 ## Chunking
 

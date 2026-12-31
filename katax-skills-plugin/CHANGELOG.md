@@ -11,8 +11,30 @@
   hook scripts).
 - `ai-engineering` skill: best practices for anything that consumes an LLM, not only code: prompting, tools and MCP
   servers, agents and workflows (agentic loop, enforcement points, subagents), structured output with validation and
-  retry, context and reliability (exact facts, escalation, provenance, prompt injection), RAG and evals. Model IDs
+  retry, context and reliability (exact facts, escalation, provenance, prompt injection), RAG, evals, and
+  unattended scheduled agents (`automations.md`: bookmarks instead of fixed windows, failed reads reported as
+  unreadable, re-verify before acting, writes counted only when confirmed, read-only preferences re-read every run,
+  least privilege and a budget cap of 3 to 5× a normal run; from the claude.dev post "Building Effective Agent
+  Automations"). Model IDs
   and SDK syntax are left to `claude-api`, katax MCP implementation to `katax-mcp-server`.
+
+### Changed (review of the full claude.dev blog, 25 posts)
+- Both skills follow current-model guidance: no boosters (IMPORTANT/MUST), no "think step by step" or reasoning
+  scaffolds (use effort/thinking; written-out reasoning can be refused), judgment cues over rigid rules, interface
+  design (enums, strict schemas) over examples, goal and completion criteria over prescribed steps.
+- `claude-workspace`: CLAUDE.md keeps only what the code can't tell Claude (no folder trees or code descriptions);
+  new `verification-and-review.md` (acceptance tests first, verify skill, `scripts/check.sh`, Stop hook that exits 2
+  since exit 1 counts as a broken hook, CI with CODEOWNERS and branch rules, REVIEW.md with a nit cap, round caps,
+  risk-tiered human review, mining repeated comments into rules) and `long-runs-and-cost.md` (effort levels, auto
+  mode tuning with `$defaults`, deny rules for what can't be undone, sandbox, cloud sessions, orchestration and
+  dynamic workflows, cost and cache hygiene, mods). Skills reference: the nine skill categories, gotchas sections,
+  no railroading, descriptions as trigger conditions, on-demand hooks, memory in `${CLAUDE_PLUGIN_DATA}`.
+- `ai-engineering`: forced `tool_choice` and non-default sampling are rejected by some newer models (use `auto` +
+  `strict` tools or structured outputs; check `stop_reason` before parsing); new `caching-and-cost.md` (prefix
+  stability, cache breakers, cache-safe compaction, cost per completed task); evals rewritten around hillclimbing
+  (train/test split, noise floor, checkable-claim rubrics, judge different from the model under test); agents
+  reference gains harness slimming, dynamic workflow patterns, model routing and multi-agent safety; RAG notes when
+  agentic search beats pre-retrieval.
 
 ## 1.6.1 - 2026-12-10
 

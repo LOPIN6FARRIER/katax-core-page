@@ -1,98 +1,115 @@
 ---
 name: claude-workspace
-description: 'Set up, review or clean up the Claude Code workspace of any project: CLAUDE.md and AGENTS.md, .claude/rules with paths, skills (frontmatter, references, scripts), subagents (tools allowlist, output format), hooks (gates, exit codes, updatedInput), permission modes, settings.json, .mcp.json, plugins, headless and CI runs, and reviewing unattended work. Decides where each instruction belongs (always-on rule, path rule, skill, agent, hook or MCP) and audits the existing config with a script. Use when creating or editing anything under .claude/, writing a CLAUDE.md, a skill, a subagent, a hook or a plugin, when Claude keeps ignoring a rule, when context fills up too fast, when setting up Claude in CI or overnight runs, or when the user asks how to organize their Claude setup, even if they only say "add this to CLAUDE.md" or "make a skill for X".'
-argument-hint: 'What to do? (review the current setup / add a rule, skill, agent or hook / set up CI)'
+description: 'Set up, review or clean up the Claude Code workspace of any project: CLAUDE.md and AGENTS.md, .claude/rules with paths, skills (categories, gotchas, references, scripts, on-demand hooks), subagents, hooks (Stop gates, exit codes, updatedInput), auto mode, deny rules and sandbox, settings.json, .mcp.json, plugins and mods, verification (verify skill, check script, CI, REVIEW.md), effort levels, cloud sessions, cost and cache hygiene, headless runs. Decides where each instruction belongs and audits the existing config with a script. Use when creating or editing anything under .claude/, writing a CLAUDE.md, a skill, a subagent, a hook or a plugin, when Claude ignores or over-applies a rule, when context or cost grows too fast, when preparing a repo for long unattended or parallel runs, or when the user asks how to organize their Claude setup, even if they only say "add this to CLAUDE.md" or "make a skill for X".'
+argument-hint: 'What to do? (review the current setup / add a rule, skill, agent or hook / prepare for long runs / set up CI)'
 ---
 
 # Claude workspace
 
-A Claude Code workspace is configuration that ships with the repo: what loads every session, what loads on demand,
-what runs deterministically and what Claude can touch. The goal is the smallest always-on context that still makes
-Claude right, with every hard guarantee moved out of prose and into code.
+Best practice has moved from the prompt to the setup. Current models run for hours on their own, so the work is
+building an environment where they steer themselves (short, true instructions), are stopped from doing what can't
+be undone (deny rules, sandbox), and prove their work (tests, a verify skill, a Stop hook, CI, a fresh reviewer).
 
-Three layers, in order of strength. Put each requirement in the strongest layer that fits:
+Three layers, strongest first. Put each requirement in the strongest one that fits:
 
-1. **Tools allowlist and permission rules**: what an agent *can* do. A tool that isn't granted doesn't exist for
-   it. This is the only real guarantee.
-2. **Hooks**: deterministic checks on events (before or after a tool, before stopping). They enforce what a rule can only ask for.
-3. **Instructions** (CLAUDE.md, rules, skills, prompts): what Claude *should* prefer. They raise compliance, they
-   never guarantee it. CLAUDE.md is context, not enforced configuration.
+1. **What it can do**: tools allowlist, deny rules, sandbox, environment network and secrets. Real guarantees.
+2. **What runs every time**: hooks and CI checks. Deterministic.
+3. **What it should prefer**: CLAUDE.md, rules, skills, prompts. Guidance only: they raise compliance, never
+   guarantee it.
 
 ## Step 1: look at what is already there
-
-Run the audit from the project root before changing anything:
 
 ```bash
 node "${CLAUDE_SKILL_DIR}/scripts/audit-claude-config.mjs" .
 ```
 
-It lists every instruction file with its size and flags: CLAUDE.md over 200 lines, `@imports` inside backticks
-(silently not imported) or with backslashes, skills without a description or with one over 1,536 characters, a
-SKILL.md over 500 lines, references that no SKILL.md links to, subagents without `tools`, literal secrets in
-`.mcp.json` or settings, hooks pointing at missing scripts, and duplicate skill names. Add `--json` for machine output.
+It lists every instruction file with its context cost and flags: CLAUDE.md over 200 lines, `@imports` inside
+backticks (silently not imported) or with backslashes, skills without a description or over 1,536 characters,
+SKILL.md over 500 lines, references no SKILL.md links to, subagents without `tools`, literal secrets in `.mcp.json`
+or settings, hooks pointing at missing scripts, duplicate skill names. `--json` for machine output.
 
-Then read the files it lists. Note contradictions between files: when two instructions conflict, Claude may pick
-either one.
+Then, in a session: `/doctor prompt-audit` (outdated, conflicting or model-specific instructions; rerun after every
+model change), `/context` (what fills the window), `/permissions` (stale allow rules, recently blocked actions).
 
 ## Step 2: decide where each thing goes
 
 | The content is... | Put it in |
 | :- | :- |
-| A fact needed every session: build/test commands, layout, "always X" conventions | `CLAUDE.md` (project) |
-| Personal and per-project, not for the team | `CLAUDE.local.md` (gitignored) |
-| Personal, every project | `~/.claude/CLAUDE.md` or `~/.claude/rules/` |
-| Only relevant for some files (tests, migrations, one package) | `.claude/rules/<topic>.md` with `paths:` |
-| A procedure, checklist or deep reference used sometimes | a skill (`.claude/skills/<name>/SKILL.md`) |
-| Work with a big intermediate output and a small result, or that needs other tools | a subagent (`.claude/agents/<name>.md`) |
-| Must happen on every edit, or must never happen | a hook or a `permissions.deny` rule |
+| Something Claude can't learn from the code: non-obvious gotchas, the exact test command, legacy services referenced indirectly | `CLAUDE.md` (project) |
+| Personal, this project only | `CLAUDE.local.md` (gitignored) |
+| Personal, every project | `~/.claude/CLAUDE.md`, `~/.claude/rules/`, `~/.claude/settings.json` |
+| Only relevant for some files | `.claude/rules/<topic>.md` with `paths:` |
+| A procedure, a library's footguns, a runbook, a verification flow | a skill, one category per skill |
+| Big intermediate work with a small result, or other tools or model | a subagent |
+| Must happen on every edit or before finishing | a hook (Stop, PostToolUse) and CI |
+| Must never happen and can't be undone | a `permissions.deny` rule, plus the sandbox |
 | Access to an external system | an MCP server in `.mcp.json` |
-| Several of the above, shared between repos or a team | a plugin |
+| Live UI or stateful in-session behavior | a mod (ships inside a plugin) |
+| Several of the above, shared across repos or a team | a plugin |
 
-Rules of thumb:
+Test for deny rules: "if Claude gets this wrong once, can I take it back?" Wrong code: revert it. Lost uncommitted
+work, a leaked secret, a merged PR: deny it.
 
-- If a line would be needed in every conversation, it's CLAUDE.md. If it's needed only for some tasks, it's a skill.
-  A multi-step procedure in CLAUDE.md is paid for in every session and dilutes everything else.
-- If breaking it is unacceptable ("never touch prod", "tests must pass"), it's a hook or a deny rule, not a
-  sentence. State it in CLAUDE.md as well only if Claude needs to understand why.
-- Don't document an MCP startup command in CLAUDE.md: register the server in `.mcp.json`.
+Details: `references/claude-md.md`, `references/skills-and-agents.md`, `references/hooks-and-permissions.md`,
+`references/verification-and-review.md` (acceptance tests, verify skill, check script, Stop hook, CI, REVIEW.md),
+`references/long-runs-and-cost.md` (effort, auto mode, cloud sessions, orchestration, cost and cache).
 
-Details: `references/claude-md.md` (CLAUDE.md, imports, rules), `references/skills-and-agents.md` (skills,
-subagents, plugins), `references/hooks-and-permissions.md` (hooks, modes, settings, MCP config, CI).
+## Step 3: write instructions that work with current models
 
-## Step 3: write it so it sticks
+- **Cut first.** Delete code descriptions and folder trees (Claude reads the code; they go stale), "think hard" /
+  "be thorough" (use effort), step-by-step procedures (make them skills), fixes for old mistakes, anything a linter
+  or hook enforces.
+- **No boosters.** IMPORTANT / MUST / NEVER in caps make current models over-apply the rule. Write it as a normal
+  sentence.
+- **Judgment over rigid rules.** "Match the surrounding code's comment density, naming and idiom" beats a list of
+  comment rules.
+- **Say why.** "Use the auth helper in API routes, because it refreshes expired tokens" also tells Claude where it
+  doesn't apply.
+- **Specific and checkable, with the replacement named**: "use `db.query()` from `shared/db.ts`, not `new Pool()`".
+- **No conflicts.** Contradictions between CLAUDE.md, rules, skills and the system prompt make the model spend
+  effort reconciling them, and it may pick either one.
+- **Hard rules leave prose.** A never/always that must hold becomes a deny rule, hook or CI check; keep one plain
+  sentence in CLAUDE.md so auto mode and other surfaces know it.
+- **Short.** Under 200 lines per CLAUDE.md. Imports organize but don't reduce cost; path rules and skills do.
+- **Let memory be automatic.** Don't hand-save memories into CLAUDE.md where auto memory is on.
+- Maintainer notes in block HTML comments (`<!-- ... -->`) are stripped before reaching Claude.
 
-- **Specific and checkable.** "Use 2-space indentation", "run `pnpm test` before committing", not "format code well".
-- **Name the replacement**, not only the ban: "use `db.query()` from `shared/db.ts`, never `new Pool()`".
-- **Emphasis is a budget.** `IMPORTANT` / `YOU MUST` work only when they are rare. Spend them on the two or three
-  rules that matter most.
-- **Explain the why in one clause** when the rule isn't obvious; Claude generalizes better from a reason.
-- **Short.** Target under 200 lines per CLAUDE.md. Imports organize a long file but don't reduce its cost, since
-  imported files load with it. Path-scoped rules and skills do reduce it.
-- **No stale lines.** Every line must still be true. Delete what isn't justified; treat the file like production
-  code and review it when the project changes. `/doctor prompt-audit` finds outdated and conflicting instructions.
-- Leave maintainer notes in block HTML comments (`<!-- ... -->`): they are stripped before reaching Claude.
+Useful CLAUDE.md lines for long runs (adapt them):
 
-For a skill or a subagent, the `description` is the trigger: say what it does and when to use it, with the phrases a
-user would actually type, key use case first. See `references/skills-and-agents.md`.
+```markdown
+When a step doesn't need my input, keep going. Stop and ask only when you can't continue without me, or before
+anything destructive: deleting data, force-pushing, changing anything outside this repository.
+Run the tests for what you changed, once, and the full suite once at the end.
+Do what I asked. If you notice other work worth doing, list it at the end and leave it alone.
+End every run with three headings: Blocked on me, Changed, Found.
+```
 
-## Step 4: verify
+For a skill or subagent the `description` is a trigger condition, not a summary: what it does and the phrases that
+should fire it. See `references/skills-and-agents.md`.
+
+## Step 4: verify the setup
 
 1. Re-run the audit script: no new findings.
-2. Start a fresh session (resumed sessions carry stale context) and try a prompt that should trigger the new rule,
-   skill or agent, and one that should not.
-3. For hooks: trigger the event and check the exit code and output (see `references/hooks-and-permissions.md`).
-4. For a plugin: `claude --plugin-dir ./my-plugin`, then `/reload-plugins` after edits.
+2. Fresh session (resumed ones carry stale context): one prompt that should trigger the new rule/skill/agent, one
+   that shouldn't.
+3. Hooks: trigger the event, check the exit code and output; `/hooks` shows what is registered, `claude --debug`
+   logs.
+4. Plugins: `claude --plugin-dir ./my-plugin`, `/reload-plugins` after edits, `claude plugin validate`.
 
 ## Working sessions well
 
-- **Plan first** for changes over ~5 files or architectural work (plan mode, read-only). Go direct for a one-file
-  bug with a clear error.
-- **Context hygiene.** `/compact <what to keep>`: always add instructions, a bare compact can drop the detail you
-  need. Delegate noisy exploration to a subagent. `/rewind` restores code and/or conversation to a checkpoint.
-- **Stale sessions.** Resume and fork replay the old tool results; they don't re-read files. If files changed,
-  start fresh and paste a short summary that says what changed and needs re-checking. `/compact` doesn't fix
-  staleness.
-- **Parallel agents** on the same repo: one git worktree each, never two agents editing the same checkout.
-- **Unattended work** (auto mode, overnight, CI): review the diff, not the summary; make tests a gate (Stop hook)
-  instead of a promise; get a second opinion from a fresh session with no memory of the work.
-- Prefer the dedicated Write/Edit tools over `echo > file` in Bash: no quoting hazards, and the diff is shown.
+- **Spec first, then effort to match.** Give the goal and the "done" check; for features, let Claude interview you
+  about gaps. Low effort to implement and iterate while you're in the loop, high to verify, max for long
+  autonomous work. Effort fixes missed edge cases, not a wrong approach: for that, improve the spec.
+- **Plan** for changes over ~5 files or architectural work; go direct for a one-file bug with a clear error.
+- **Context**: `/clear` between unrelated tasks; `/compact <what to keep>` at a natural break; `/rewind` to drop a
+  path. Long task lists live in a file (`TASKS.md`), not the scrollback.
+- **Stale sessions**: resume and fork replay old tool results. If files changed, start fresh with a summary of
+  what changed.
+- **Parallel work**: one worktree or cloud session per task, never two on the same files.
+- **Mid-run additions**: type the follow-up while Claude works instead of restarting.
+- **Unattended work**: read the diff, not the summary; tests are a gate, not a promise; a fresh session reviews
+  cold. Start with "Blocked on me" in the final summary.
+- **Long outputs** (specs, plans, reviews, explainers over ~100 lines): ask for an HTML file. It's easier to read
+  and review than Markdown, and it works as a reference for the next session.
+- Prefer Write/Edit over `echo > file` in Bash: no quoting hazards, and the diff is shown.
